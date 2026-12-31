@@ -254,6 +254,8 @@ test('a hub folder inside another repo never commits or pushes there', async () 
   assert.equal(noted.code, 2);
   assert.match(noted.stderr, /is not the top of its own git repo/);
   assert.equal(sh(['rev-parse', 'HEAD'], outer), head);
+  // Refused before anything is written: no event file is left in somebody else's repo.
+  assert.equal(sh(['status', '--porcelain'], outer), '');
 });
 
 test('human-only commands refuse without --human and write via human with it', async () => {

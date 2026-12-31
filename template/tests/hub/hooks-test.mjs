@@ -197,12 +197,46 @@ test('in a template checkout inside another repo, the hooks run no git at all an
   const originBefore = ok(['rev-parse', 'main'], remote);
   const headBefore = ok(['rev-parse', 'HEAD'], clone);
   const cli = join(hubDir, 'scripts', 'hub.mjs');
-  const synced = spawnSync(process.execPath, [cli, 'sync'], { cwd: hubDir, encoding: 'utf8', env });
-  assert.match(`${synced.stdout}${synced.stderr}`, /is not the top of its own git repo/);
-  const noted = spawnSync(process.execPath, [cli, 'note', 'typed in a template checkout'], { cwd: hubDir, encoding: 'utf8', env });
-  assert.match(`${noted.stdout}${noted.stderr}`, /is not the top of its own git repo/);
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: hubDir, encoding: 'utf8', env });
+  const said = (ran) => `${ran.stdout}${ran.stderr}`;
+  const NOT_OWN = /is not the top of its own git repo, so the hub will not pull, commit or push from it/;
+  // What the checkout knows of origin (a fetch would move it), its own config, and its files.
+  const knownOrigin = () => ok(['rev-parse', 'refs/remotes/origin/main'], clone);
+  const localConfig = () => ok(['config', '--local', '--list'], clone);
+  const untracked = () => ok(['status', '--porcelain', '--untracked-files=all'], clone);
+  const before = { known: knownOrigin(), config: localConfig(), files: untracked() };
+
+  const synced = run('sync');
+  assert.equal(synced.status, 2, said(synced));
+  assert.match(said(synced), NOT_OWN);
+  // A post is refused before its file is written.
+  const noted = run('note', 'typed in a template checkout');
+  assert.notEqual(noted.status, 0, said(noted));
+  assert.match(said(noted), NOT_OWN);
+  assert.equal(untracked(), before.files, 'a refused post left a file behind');
+  // The commands that refresh the hub first (claim is one) must not fetch either. --no-commit only writes a file.
+  const added = run('add', 'Something to claim', '--why', 'for the test', '--no-commit');
+  assert.equal(added.status, 0, said(added));
+  const id = added.stdout.split(/\s/)[0];
+  const withItem = untracked();
+  const claimed = run('claim', id);
+  assert.notEqual(claimed.status, 0, said(claimed));
+  assert.match(said(claimed), NOT_OWN);
+  assert.equal(untracked(), withItem, 'a refused claim left a file behind');
+  // A pulse by hand would take the enclosing repo for the project clone and fetch it.
+  const pulsed = run('pulse');
+  assert.notEqual(pulsed.status, 0, said(pulsed));
+  assert.match(said(pulsed), NOT_OWN);
+  // Doctor reports, and touches neither that repo's config nor its origin.
+  const doctor = run('doctor');
+  assert.match(said(doctor), /sits inside another git repo/);
+  assert.doesNotMatch(said(doctor), /remote reachable|push permission/);
+
   assert.equal(ok(['rev-parse', 'main'], remote), originBefore, 'the tool pushed the enclosing repo');
   assert.equal(ok(['rev-parse', 'HEAD'], clone), headBefore, 'the tool pulled into the enclosing repo');
+  assert.equal(knownOrigin(), before.known, 'the tool fetched in the enclosing repo');
+  assert.equal(localConfig(), before.config, "the tool changed the enclosing repo's git config");
+  assert.equal(existsSync(join(hubDir, '.hub-state.json')), false, 'the tool wrote its state file');
   assert.equal(existsSync(join(clone, 'theirs.txt')), false, 'the tool pulled into the enclosing repo');
 });
 
