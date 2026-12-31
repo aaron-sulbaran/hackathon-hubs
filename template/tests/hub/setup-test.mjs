@@ -1097,6 +1097,9 @@ test("an origin that is not on GitHub is named by its address, without the crede
     ["a port that is no number", "https://deploy-bot:not-a-real-password-0001@example.com:badport/team/hub.git"],
     ["the short form with a password", "deploy-bot:not-a-real-password-0001@example.com:team/hub.git"],
     ["a fragment", "https://example.com/team/hub.git#not-a-real-token-0002"],
+    // A password typed as it is, with a slash and a question mark in it: no URL, and the text has to go as a whole.
+    ["a password with a slash and a question mark", "https://deploy-bot:not-a-real/pass?word-0003@example.com/team/hub.git"],
+    ["the short form with such a password", "deploy-bot:not-a-real/pass?word-0003@example.com:team/hub.git"],
   ]) {
     spawnSync("git", ["remote", "set-url", "origin", address], { cwd: box.hubDir, env: box.env });
     const listed = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
@@ -1104,12 +1107,19 @@ test("an origin that is not on GitHub is named by its address, without the crede
     const line = pushLine(listed.stdout);
     shown.push({
       what,
-      reachedTheOutput: ["not-a-real-token-0002", "not-a-real-password-0001", "deploy-bot"].filter((secret) => `${listed.stdout}${listed.stderr}`.includes(secret)),
+      reachedTheOutput: ["not-a-real-token-0002", "not-a-real-password-0001", "not-a-real/pass", "word-0003", "deploy-bot"].filter((secret) => `${listed.stdout}${listed.stderr}`.includes(secret)),
       namesTheHost: line.startsWith(GIT_PUSHES) && line.includes("example.com"),
       endsWithThePath: line.endsWith("team/hub.git"),
     });
   }
-  assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
+  assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment", "a password with a slash and a question mark", "the short form with such a password"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
+
+  // A folder on this machine holds no credentials, whatever stands in its name: the path is shown whole.
+  const pathWithAnAt = join(box.root, "team@work", "hub.git");
+  spawnSync("git", ["remote", "set-url", "origin", pathWithAnAt], { cwd: box.hubDir, env: box.env });
+  const local = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
+  assert.equal(local.code, 0, local.stderr);
+  assert.ok(pushLine(local.stdout).endsWith(`pushes this folder to ${pathWithAnAt}`), `the push line was ${JSON.stringify(pushLine(local.stdout))}`);
 });
 
 // Stands in for ssh, so an origin under an SSH host name stays on this machine: whatever host git names, it
