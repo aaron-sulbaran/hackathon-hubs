@@ -35,8 +35,22 @@ import {
 } from "../../scripts/setup/pure.mjs";
 import { verifyBoard } from "../../scripts/setup/verify.mjs";
 import { writeIfChanged } from "../../scripts/setup/io.mjs";
+import { renderAgentPrompt } from "../../lib/hub/agent-prompt.mjs";
+import { defaultConfig } from "../../lib/hub/config.mjs";
 
 const templateRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// The hub as it ships. Every sandbox starts from this, not from this hub's own
+// hub.config.json and team.json, so the tests also pass in a hub a team has set up.
+const SAMPLE_CONFIG = { ...defaultConfig(), hub: { ...defaultConfig().hub, owner: "ada" } };
+const SAMPLE_TEAM = {
+  people: [
+    ["ada", "Ada Example", "Product and frontend"],
+    ["grace", "Grace Example", "Backend and data"],
+    ["linus", "Linus Example", "Hardware and infrastructure"],
+  ].map(([id, name, focus]) => ({ id, name, focus, github: "", githubId: null, commitEmail: "", emails: [] })),
+};
+const asFile = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
 // ---------- pure parts ----------
 
@@ -253,6 +267,17 @@ test("--person adds to a real team and replaces only the sample people", () => {
   assert.equal(isSampleEvent({ name: "Winter Build", slug: "winter-build" }), false);
 });
 
+test("the sample every sandbox starts from is the hub as it ships", (t) => {
+  const shipped = (path) => readFileSync(join(templateRoot, path), "utf8");
+  if (!isSampleEvent(JSON.parse(shipped("hub.config.json")).event)) {
+    t.skip("this hub has been set up; the comparison runs where the sample still ships");
+    return;
+  }
+  assert.equal(asFile(SAMPLE_CONFIG), shipped("hub.config.json"));
+  assert.equal(asFile(SAMPLE_TEAM), shipped("team.json"));
+  assert.equal(renderAgentPrompt(SAMPLE_CONFIG, SAMPLE_TEAM).data, shipped("docs/agent-prompt.md"));
+});
+
 // ---------- end to end, with fake gh and vercel ----------
 
 // CommonJS on purpose: an extensionless file is not read as a module on Node 20.
@@ -338,9 +363,12 @@ function makeSandbox({ withHubCli = true, fakes = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "hub-setup-"));
   const hubDir = join(root, "hub");
   mkdirSync(join(hubDir, "docs"), { recursive: true });
-  for (const path of ["hub.config.json", "team.json", "lib", "scripts/setup.mjs", "scripts/setup", "docs/agent-prompt.template.md", "docs/agent-prompt.md", "hub"]) {
+  for (const path of ["lib", "scripts/setup.mjs", "scripts/setup", "docs/agent-prompt.template.md", "hub"]) {
     cpSync(join(templateRoot, path), join(hubDir, path), { recursive: true });
   }
+  writeFileSync(join(hubDir, "hub.config.json"), asFile(SAMPLE_CONFIG));
+  writeFileSync(join(hubDir, "team.json"), asFile(SAMPLE_TEAM));
+  writeFileSync(join(hubDir, "docs", "agent-prompt.md"), renderAgentPrompt(SAMPLE_CONFIG, SAMPLE_TEAM).data);
   if (withHubCli) writeFileSync(join(hubDir, "scripts", "hub.mjs"), FAKE_HUB_CLI);
   writeFileSync(join(hubDir, ".gitignore"), "node_modules/\n");
 
