@@ -1,5 +1,9 @@
-import type { Cable } from "./home";
-import type { Board } from "./types";
+import { agentLine, message } from "@/lib/hub/message.mjs";
+import { SETUP_AGENT } from "@/lib/hub/schema.mjs";
+import { cableAt, homePosts, type Cable } from "./home";
+import { firstName } from "./people";
+import { personState } from "./person-state";
+import type { Board, Person } from "./types";
 
 // The connect screen as plain data: which of its three steps a person is at, and
 // every word the page shows. The page only lays it out, so the same facts stand
@@ -8,7 +12,6 @@ import type { Board } from "./types";
 // (they are connected), and Copy was pressed on this device (they are waiting).
 // The line for the agent and the message for the team come from lib/hub/message.mjs,
 // the only place those words are written.
-// Not built yet: the bodies below return nothing.
 
 export type ConnectStep = "start" | "waiting" | "connected";
 
@@ -60,30 +63,106 @@ export interface ConnectView {
   refused: string;
 }
 
+const LATE_AFTER_MS = 10 * 60_000;
+const OPEN_HUB = "Open the hub";
+
+/** "Grace", "Grace and Linus", "Grace, Linus and Tim" */
+function listed(names: string[]): string {
+  const last = names[names.length - 1] ?? "";
+  return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+}
+
+/** The first post of this person's own agent, worded as the home page words its latest posts. */
+function firstPostSlip(input: ConnectInput, id: string): { at: string; by: string; text: string } | null {
+  const { board, nowMs } = input;
+  // The activity runs newest first, and holds no pulses.
+  const own = board.activity.filter((event) => event.by === id && event.via === "agent" && event.agent !== SETUP_AGENT);
+  const onlyTheFirst = { ...board, activity: own.slice(-1) };
+  const [post] = homePosts({ board: onlyTheFirst, nowMs, who: id, startMs: null, deadlineMs: null }).posts;
+  return post ? { at: post.at, by: post.by, text: post.text } : null;
+}
+
+function connectedPart(input: ConnectInput, person: Person, repo: string): NonNullable<ConnectView["connected"]> {
+  const { board, event, slug, owner } = input;
+  const part = { big: "", slip: firstPostSlip(input, person.id), open: OPEN_HUB, team: null };
+  const setUpBy = board.people.find((candidate) => candidate.id === owner);
+  if (!setUpBy) return part;
+  if (setUpBy.id !== person.id) return { ...part, big: `${firstName(setUpBy.name)} can see it too.` };
+
+  const others = board.people.filter((candidate) => candidate.id !== person.id).map((candidate) => firstName(candidate.name));
+  if (others.length === 0) return part;
+  return {
+    ...part,
+    big: `${listed(others)} ${others.length === 1 ? "is" : "are"} next.`,
+    team: {
+      key: "Copy the message for your team",
+      // For everybody, so it names nobody and carries no unlock link.
+      message: message({ event, repo, slug }),
+      copied: "Copied. Paste it in your team’s chat.",
+      refused: "This page couldn’t reach your clipboard.",
+    },
+  };
+}
+
 /** The connect screen for the person on this device. Null when nobody is chosen or the hub's repo is not known: then there is nothing true to show. */
-export function connectView(_input: ConnectInput): ConnectView | null {
-  return null;
+export function connectView(input: ConnectInput): ConnectView | null {
+  const { board, nowMs, who, repo, slug, seesPosts } = input;
+  const index = board.people.findIndex((candidate) => candidate.id === who);
+  const person = board.people[index];
+  if (!person || repo === null) return null;
+
+  const connected = personState(board, person.id, nowMs).state !== "none";
+  const pressedMs = copiedAt(input.copied, person.id, nowMs);
+  const name = firstName(person.name);
+
+  return {
+    step: connected ? "connected" : pressedMs !== null ? "waiting" : "start",
+    title: connected ? "You’re connected." : `Hi ${name}. Connect your agent.`,
+    name,
+    cable: cableAt(index) ?? "pink",
+    line: agentLine({ repo, slug, id: person.id }),
+    copied: copiedValue(person.id, nowMs),
+    start: { key: "Copy the line", paste: "Paste it into Claude Code, Cursor, Codex, or any agent that runs commands." },
+    waiting: {
+      big: seesPosts ? "Waiting for your agent." : "Your agent tells you when it is done.",
+      lines: ["Clones the hub", "Checks your computer", "Posts that it is here"],
+      late: pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS ? "Still nothing from your agent. It may be asking you something, look there first." : null,
+      again: "Copy the line again",
+      open: seesPosts ? null : OPEN_HUB,
+    },
+    connected: connected ? connectedPart(input, person, repo) : null,
+    trouble: { before: "Didn’t work? Accept the ", link: { label: "GitHub invite", href: `https://github.com/${repo}` }, after: " first, then paste the line again." },
+    refused: "This page couldn’t reach your clipboard. Copy the line by hand.",
+  };
 }
 
 /** The cookie that remembers, on this device, that Copy was pressed. */
-export const COPIED_COOKIE = "";
+export const COPIED_COOKIE = "hub-copied";
+
+/** Stands between the id and the time. No id holds one, and a cookie takes it as it is. */
+const COPIED_SEPARATOR = ".";
 
 /** What the cookie holds: who pressed Copy, and when on the board's clock. */
-export function copiedValue(_id: string, _nowMs: number): string {
-  return "";
+export function copiedValue(id: string, nowMs: number): string {
+  return `${id}${COPIED_SEPARATOR}${nowMs}`;
 }
 
 /** When this person pressed Copy on this device, or null: no cookie, another person's, a value that cannot be read, or a time that has not come yet. */
-export function copiedAt(_saved: string | undefined, _id: string, _nowMs: number): number | null {
-  return null;
+export function copiedAt(saved: string | undefined, id: string, nowMs: number): number | null {
+  const prefix = `${id}${COPIED_SEPARATOR}`;
+  if (!saved?.startsWith(prefix)) return null;
+  const digits = saved.slice(prefix.length);
+  if (!/^\d+$/.test(digits)) return null;
+  const pressedMs = Number(digits);
+  return pressedMs <= nowMs ? pressedMs : null;
 }
 
 /** True for the connect screen's own path, which brings its own header like the home page. */
-export function isConnectPath(_pathname: string): boolean {
-  return false;
+export function isConnectPath(pathname: string): boolean {
+  return pathname === "/connect";
 }
 
 /** How wide the flag on the plug is drawn for a name, in the scene's own units. */
-export function flagWidth(_name: string): number {
-  return 0;
+export function flagWidth(name: string): number {
+  return Math.max(150, 34 + name.length * 25);
 }
