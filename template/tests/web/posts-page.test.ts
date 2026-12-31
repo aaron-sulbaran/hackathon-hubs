@@ -199,13 +199,15 @@ describe("the markup of the page of all posts", () => {
     expect(source).toMatch(/\bcableColor\(/);
   });
 
-  it("says what is wrong in the home page\u2019s words: a hub that cannot be read, a board that cannot save", () => {
+  it("says what is wrong in the home page\u2019s words: a hub that cannot be read, a board that cannot save, a browser without scripts", () => {
     const source = pageSource();
     for (const name of ["CANNOT_READ", "CANNOT_SAVE", "writesOff"]) expect(source).toContain(name);
     // The reason stands under the sentence, as on the home page.
     expect(source).toMatch(/className=["'{][^>]*\bwrong\b/);
     expect(source).toMatch(/<small>\s*\{[^}]*\berror\b[^}]*\}\s*<\/small>/);
     expect(source).toMatch(/className=["'{][^>]*\bmeta cannot\b/);
+    // Without scripts nothing can be posted either. The page says so at the same spot, in the same sentence, as the home page does.
+    expect(source).toMatch(/<noscript>\s*<p className="meta cannot">\{CANNOT_SAVE\}<\/p>\s*<\/noscript>/);
     for (const words of ["can\u2019t be read", "can\u2019t save"]) expect(source).not.toContain(words);
   });
 });

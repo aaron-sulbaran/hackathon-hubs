@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { makeEvent, SETUP_AGENT } from "@/lib/hub/schema.mjs";
 import { homePeople, homePosts, NO_POSTS, type HomeInput } from "@/lib/web/home";
+import { CLOCK_EVENT_TYPE } from "@/lib/web/pitch-clock";
 import { isPostsPath, postsPage, type PostsPage } from "@/lib/web/posts-page";
 import type { Board, HubEvent, Via } from "@/lib/web/types";
 import { deadlineMs, homeMoment, startMs, team } from "../fixtures/home-states.mjs";
@@ -33,6 +34,9 @@ function ev(atMs: number, by: string, via: Via, type: string, title: string, mor
   if (!made.data) throw new Error(made.error ?? "bad event");
   return made.data as HubEvent;
 }
+
+/** A press of the pitch clock, as the script page posts it. */
+const press = (atMs: number, by: string, title = "Pitch clock started") => ev(atMs, by, "web", CLOCK_EVENT_TYPE, title, { data: { action: "start", running: true, base: 0, atMs, current: 0, partStart: 0, splits: [] } });
 
 /** So many notes, one a minute, the newest a minute ago. "Post 1" is the oldest. `by` says who posts the note with this number. */
 const notes = (count: number, nowMs: number, by: (nth: number) => string = () => "ada") => Array.from({ length: count }, (_, index) => ev(nowMs - (count - index) * MIN, by(index + 1), "agent", "note", `Post ${index + 1}`));
@@ -125,12 +129,13 @@ describe("all posts", () => {
     const events = notes(60, nowMs);
     const setup = ev(nowMs - 600 * MIN, "ada", "agent", "item.add", "Connect your coding agent to the hub", { agent: SETUP_AGENT, ref: "t-setup0", data: { owner: "ada", area: "onboarding" } });
     const pulse = ev(nowMs - 30 * MIN - 1000, "grace", "agent", "pulse", "pulse", { data: { repo: "open-late", branch: "grace/work", files: [] } });
-    const input = withEvents([setup, ...events, pulse], nowMs);
+    const clock = press(nowMs - 30 * MIN - 2000, "ada");
+    const input = withEvents([setup, ...events, pulse, clock], nowMs);
     const usual = postsPage(input);
     expect(texts(usual)).toEqual(fromTo(60, 11));
     expect(usual.newest).toBeNull();
-    // Not an id, no post of this hub, what setup wrote, a pulse, the oldest post of all, and the same parameter twice.
-    const strays: Array<string | string[]> = ["", "the-oldest", "1800000000000-ada-zzzz", setup.id, pulse.id, idOf(events, 1), [idOf(events, 30), idOf(events, 20)]];
+    // Not an id, no post of this hub, what setup wrote, a pulse, a press of the pitch clock, the oldest post of all, and the same parameter twice.
+    const strays: Array<string | string[]> = ["", "the-oldest", "1800000000000-ada-zzzz", setup.id, pulse.id, clock.id, idOf(events, 1), [idOf(events, 30), idOf(events, 20)]];
     for (const before of strays) expect(postsPage(input, { before })).toEqual(usual);
   });
 });
@@ -152,11 +157,17 @@ describe("whose posts", () => {
     expect(page.whose.entries.slice(1).map((entry) => entry.cable)).toEqual(homePeople(input).map((person) => person.cable));
   });
 
-  it("says one post in the singular, and \u201cNo posts yet.\u201d for a teammate without one", () => {
+  it("says one post in the singular, and \u201cNo posts yet.\u201d for a teammate without one and for everyone on a hub without one", () => {
     const smalls = (input: HomeInput) => postsPage(input).whose.entries.map((entry) => entry.small);
     // Grace\u2019s agent has connected; Ada set the hub up, and what setup wrote in her name is no post of hers.
     expect(smalls(momentInput("connecting"))).toEqual(["1 post.", "No posts yet.", "1 post. The last one 7:18\u00a0PM.", "No posts yet."]);
-    expect(smalls(momentInput("empty"))).toEqual(["0 posts.", "No posts yet.", "No posts yet.", "No posts yet."]);
+    expect(smalls(momentInput("empty"))).toEqual(["No posts yet.", "No posts yet.", "No posts yet.", "No posts yet."]);
+    // Presses of the pitch clock are nobody's posts: they count for no one and are no row.
+    const nowMs = clockAt("02:14");
+    const rehearsal = withEvents([ev(nowMs - 30 * MIN, "grace", "agent", "note", "Seed data loaded."), press(nowMs - 2 * MIN, "ada"), press(nowMs - MIN, "ada", "Pitch clock paused at 0:41")], nowMs);
+    expect(smalls(rehearsal)).toEqual(["1 post.", "No posts yet.", "1 post. The last one 1:44\u00a0AM.", "No posts yet."]);
+    expect(texts(postsPage(rehearsal))).toEqual(["Seed data loaded."]);
+    expect(texts(postsPage(rehearsal, { by: "ada" }))).toEqual([]);
   });
 
   it("names the day of a last post that did not come today", () => {

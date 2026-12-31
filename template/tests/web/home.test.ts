@@ -4,6 +4,7 @@ import { makeEvent, SETUP_AGENT } from "@/lib/hub/schema.mjs";
 import { agentNotePost, ALL_POSTS, ALL_WORK, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pageInput, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
 import { buildWebEvent } from "@/lib/web/event-input";
 import { parseKbPage } from "@/lib/web/kb";
+import { CLOCK_EVENT_TYPE } from "@/lib/web/pitch-clock";
 import type { AgendaEntry } from "@/lib/web/playbook";
 import type { Board, HubEvent, Via } from "@/lib/web/types";
 import { deadlineMs, homeMoment, startMs, team } from "../fixtures/home-states.mjs";
@@ -45,6 +46,9 @@ function ev(atMs: number, by: string, via: Via, type: string, title: string, mor
   if (!made.data) throw new Error(made.error ?? "bad event");
   return made.data as HubEvent;
 }
+
+/** A press of the pitch clock, as the script page posts it. */
+const press = (atMs: number, by: string, title = "Pitch clock started") => ev(atMs, by, "web", CLOCK_EVENT_TYPE, title, { data: { action: "start", running: true, base: 0, atMs, current: 0, partStart: 0, splits: [] } });
 
 describe("the clock", () => {
   it("says so when the hub has no dates", () => {
@@ -580,15 +584,23 @@ describe("latest posts", () => {
     expect(posts.map((post) => post.id)).toEqual([...events].reverse().map((event) => event.id));
   });
 
-  it("has no posts until someone connects: what setup wrote and pulses are not posts", () => {
+  it("has no posts until someone connects: what setup wrote, pulses and presses of the pitch clock are not posts", () => {
     expect(NO_POSTS).toBe("No posts yet. The first one appears when someone connects.");
     expect(homePosts(momentInput("empty"))).toEqual({ posts: [], older: false });
     const nowMs = clockAt("02:14");
     const events = [
       ev(nowMs - 90 * MIN, "ada", "agent", "item.add", "Connect your coding agent to the hub", { agent: SETUP_AGENT, ref: "t-setup0", data: { owner: "ada", area: "onboarding" } }),
       ev(nowMs - 5 * MIN, "grace", "agent", "pulse", "pulse", { data: { repo: "open-late", branch: "grace/work", files: [] } }),
+      press(nowMs - 2 * MIN, "ada"),
+      press(nowMs - MIN, "ada", "Pitch clock paused at 0:41"),
     ];
     expect(homePosts({ ...bare(nowMs), board: fold(events, nowMs) }).posts).toEqual([]);
+    // A rehearsal is a press every few seconds. Nobody said them, so they push no post out and are not counted as older ones.
+    const said = ev(nowMs - 30 * MIN, "grace", "agent", "note", "Seed data loaded, 412 stores.");
+    const rehearsal = Array.from({ length: 7 }, (_, index) => press(nowMs - (7 - index) * 1000, "ada"));
+    const during = homePosts({ ...bare(nowMs), board: fold([said, ...rehearsal], nowMs) });
+    expect(during.posts.map((post) => post.text)).toEqual(["Seed data loaded, 412 stores."]);
+    expect(during.older).toBe(false);
     expect(homePosts(momentInput("connecting")).posts.map((post) => [post.by, post.text])).toEqual([["Grace\u2019s agent", "Connected, on Claude Code."]]);
   });
 
