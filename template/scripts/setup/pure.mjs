@@ -514,6 +514,7 @@ export function accountActionEntries(facts) {
     // whatever repo the hub has on record. An address that cannot be shown whole is named as the remote.
     const toGit = repoUnknown || Boolean(facts.originRemote && !facts.originRepo);
     add("github", toGit ? `Git      pushes this folder to ${facts.originAddress || "origin"}` : `GitHub   pushes this folder to ${facts.originRepo || facts.repo}`);
+    if (toGit && !facts.originAddress) add("github", "         its address may contain a password, so it is not shown");
     githubLine = !toGit;
   }
 
@@ -544,23 +545,29 @@ export function accountActionEntries(facts) {
     const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
     const tokenLine =
       (!facts.deployOnly || tokensRun) && facts.tokenFromEnv && !facts.tokensSet && futureRepo
-        ? `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${futureRepo}`
+        ? `Vercel   saves the GitHub ${from} on ${project} and deploys again`
         : null;
-    // Saving a token is followed by a deploy of its own, so the list names both, wherever the token line stands.
+    // Saving a token is followed by a deploy of its own, so the token's line names both.
     const saveToken = () => {
       if (!tokenLine) return;
       add("vercel", tokenLine);
-      add("vercel", `Vercel   deploys ${project} again`);
+      add("vercel", `         the board can then read and write ${futureRepo}`);
     };
     if (!facts.vercelLinked) {
       if (facts.vercelProjectReused) {
         add("vercel", `Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
         add("vercel", "         this replaces what that project shows now");
+        // A hub that had a board before: its team holds links for the old key.
+        if (facts.deployed) add("vercel", "         everyone has to open the new unlock link");
       } else {
         add("vercel", `Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
       }
       saveToken();
     } else if (tokensRun) {
+      saveToken();
+    } else if (!facts.deployed && !facts.newKey && (facts.setsKey || !facts.hubKeySet)) {
+      // A first run that stopped before its key was live: there is no board yet and no old link to replace.
+      add("vercel", `Vercel   sets the key on ${project} and deploys`);
       saveToken();
     } else if (facts.setsKey || facts.newKey || !facts.hubKeySet) {
       // The board step writes the key: a new one, one that waits in the owner file, or one for a board whose
@@ -574,7 +581,8 @@ export function accountActionEntries(facts) {
       add("vercel", "         everyone has to open the new unlock link");
       saveToken();
     } else if (facts.forceDeploy || !facts.deployed || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
-      add("vercel", `Vercel   deploys ${project} again`);
+      // "again" only when there is a board that was deployed before.
+      add("vercel", `Vercel   deploys ${project}${facts.deployed ? " again" : ""}`);
       saveToken();
     } else {
       saveToken();

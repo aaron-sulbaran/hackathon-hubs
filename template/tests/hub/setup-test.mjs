@@ -273,6 +273,11 @@ test("the list of what setup does in your accounts holds only what will really h
     "Vercel   deploys sample-hackathon-hub again",
     "         everyone has to open the new unlock link",
   ]);
+  // A first run that stopped at the key, or at the deploy: there is no board yet, so nothing is new and nothing
+  // happens again. The same when the key that is written is one that waited in the owner file.
+  assert.deepEqual(accountActions(planFacts({ ...finished, deployed: false, hubKeySet: false })), ["Vercel   sets the key on sample-hackathon-hub and deploys"]);
+  assert.deepEqual(accountActions(planFacts({ ...finished, deployed: false, setsKey: true })), ["Vercel   sets the key on sample-hackathon-hub and deploys"]);
+  assert.deepEqual(accountActions(planFacts({ ...finished, deployed: false })), ["Vercel   deploys sample-hackathon-hub"]);
   // A project that was there before, named on purpose with --vercel-project.
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], vercelProjectReused: true })), [
     "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
@@ -284,20 +289,20 @@ test("the list of what setup does in your accounts holds only what will really h
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], tokenFromEnv: true })), [
     "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
     "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   ]);
   // A run that deploys anyway and then saves a token deploys twice, and says so.
   assert.deepEqual(accountActions(planFacts({ ...finished, tokensSet: false, tokenFromEnv: true, forceDeploy: true })), [
     "Vercel   deploys sample-hackathon-hub again",
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   ]);
   assert.deepEqual(accountActions(planFacts({ ...finished, tokenFromEnv: true })), [], "a token that is already set is not saved again");
   // A token for a board that is otherwise done: setup deploys again once it is saved, so the list says that too.
   assert.deepEqual(accountActions(planFacts({ ...finished, tokensSet: false, tokenFromEnv: true })), [
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   ]);
   // The token is saved for a repo. With none on record and none made in this run (skipped, or left by hand), it is not saved.
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], skipGithub: true, tokenFromEnv: true })), [
@@ -313,7 +318,10 @@ test("the list of what setup does in your accounts holds only what will really h
   // when the hub has a repo on record; an address that cannot be shown whole is named as the remote.
   const elsewhere = { ...finished, unpushed: true, originRemote: true, originRepo: "", originAddress: "/srv/git/hub.git" };
   assert.deepEqual(accountActions(planFacts(elsewhere)), ["Git      pushes this folder to /srv/git/hub.git"]);
-  assert.deepEqual(accountActions(planFacts({ ...elsewhere, originAddress: "" })), ["Git      pushes this folder to origin"]);
+  assert.deepEqual(accountActions(planFacts({ ...elsewhere, originAddress: "" })), [
+    "Git      pushes this folder to origin",
+    "         its address may contain a password, so it is not shown",
+  ]);
   assert.deepEqual(accountActions(planFacts({ ...finished, unpushed: true, originRemote: true, originRepo: "ada-gh/other-hub" })), ["GitHub   pushes this folder to ada-gh/other-hub"]);
   // After a line that starts "Git", the invite line names its own account.
   assert.deepEqual(accountActions(planFacts({ ...elsewhere, invitesToSend: ["alan-gh"] })), [
@@ -776,7 +784,7 @@ test("--yes --dry-run prints the plan, the accounts, and where the real run woul
   const token = "github_pat_ONE_example_value_0001";
   const withToken = await runSetup(box, [...FULL_ARGS, "--dry-run"], { HUB_TOKEN: token });
   assert.equal(withToken.code, 0, withToken.stderr);
-  assert.ok(withToken.stdout.includes(`${ACCOUNT_LIST}\n    Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub\n`), withToken.stdout);
+  assert.ok(withToken.stdout.includes(`${ACCOUNT_LIST}\n    Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again\n             the board can then read and write ada-gh/sample-hackathon-hub\n`), withToken.stdout);
   assert.ok(!`${withToken.stdout}${withToken.stderr}`.includes(token), "the token reached the output");
   // With --skip-github on a hub that has no repo yet, the token step has no repo to save a token for: no token line.
   const noRepo = await runSetup(box, [...FULL_ARGS, "--skip-github", "--dry-run"], { HUB_TOKEN: token });
@@ -1200,6 +1208,7 @@ test("an origin that is not on GitHub is named by its address, without the crede
     const listed = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
     assert.equal(listed.code, 0, `${address}: ${listed.stderr}`);
     assert.equal(pushLine(listed.stdout), `${GIT_PUSHES}origin`, address);
+    assert.ok(listed.stdout.includes(`${GIT_PUSHES}origin\n             its address may contain a password, so it is not shown\n`), listed.stdout);
     for (const secret of ["not-a-real/pass", "word-0003", "not-a-real-password-0001", "deploy-bot"]) assert.ok(!`${listed.stdout}${listed.stderr}`.includes(secret), `${secret} reached the output`);
   }
 
@@ -1429,7 +1438,7 @@ function setTools(box, present) {
 // when the folder is pushed.
 test("whatever a run does in an account is on its list and in its dry run, and nothing listed is left undone", async () => {
   const exported = { HUB_TOKEN: "github_pat_ONE_example_value_0001" };
-  const tokenLine = "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub";
+  const tokenLine = "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again\n             the board can then read and write ada-gh/sample-hackathon-hub";
   const both = ["gh", "vercel"];
   // earlier: a run made first, with these tools on PATH (FULL_ARGS plus its flags). byHand: the person then
   // makes the repo by hand. tools and flags: the run that is judged (FULL_ARGS unless flags are given).
@@ -1451,7 +1460,7 @@ test("whatever a run does in an account is on its list and in its dry run, and n
     { what: "a first run without gh, the token exported", tools: ["vercel"], token: "now" },
     { what: "a first run with neither tool", tools: [], list: "" },
     { what: "a rerun that changes nothing", earlier: { tools: both }, tools: both, list: "" },
-    { what: "that rerun, the token exported since", earlier: { tools: both }, tools: both, token: "now", list: accountList(tokenLine, "Vercel   deploys sample-hackathon-hub again") },
+    { what: "that rerun, the token exported since", earlier: { tools: both }, tools: both, token: "now", list: accountList(tokenLine) },
     { what: "that rerun, the token exported both times", earlier: { tools: both }, tools: both, token: "both", list: "" },
     { what: "that rerun with --skip-tokens, the token exported since", earlier: { tools: both }, tools: both, flags: [...FULL_ARGS, "--skip-tokens"], token: "now", list: "" },
     { what: "by hand first, the repo made by hand, then both tools", earlier: { tools: [] }, byHand: true, tools: both, token: "now" },
@@ -1490,7 +1499,11 @@ test("whatever a run does in an account is on its list and in its dry run, and n
       what: "a finished hub whose folder lost its link to the project",
       earlier: { tools: both }, tools: both,
       prepare: (box) => rmSync(join(box.hubDir, ".vercel"), { recursive: true }),
-      list: accountList("Vercel   deploys to your existing project sample-hackathon-hub in tester-team and sets a new key", "         this replaces what that project shows now"),
+      list: accountList(
+        "Vercel   deploys to your existing project sample-hackathon-hub in tester-team and sets a new key",
+        "         this replaces what that project shows now",
+        "         everyone has to open the new unlock link",
+      ),
     },
   ];
 
@@ -2097,8 +2110,8 @@ test("--tokens sets one token as both board variables, through stdin only", asyn
   const callsBefore = calls(box).length;
   const token = "github_pat_ONE_example_value_0001";
   const tokenList = accountList(
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   );
   // The folder is linked to the project setup made. Another name given with --vercel-project does not move it,
   // so the list names the project the token really goes to.
@@ -2204,8 +2217,8 @@ test("--separate-tokens reads a read token and a write token", async (t) => {
   const result = await runSetup(box, ["--tokens", "--separate-tokens", "--yes"], { HUB_READ_TOKEN: read, HUB_WRITE_TOKEN: write });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(accountListOf(result.stdout), accountList(
-    "Vercel   saves the GitHub tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   ));
   const list = calls(box).slice(callsBefore);
   assert.equal(envAdds(list, "HUB_READ_TOKEN")[0].stdin, read);
@@ -2308,8 +2321,8 @@ test("a token from the environment in a run without --yes gets a list of its own
   const token = "github_pat_ONE_example_value_0001";
   const args = TERMINAL_ARGS.filter((arg) => arg !== "--skip-tokens");
   const tokenList = accountList(
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   );
   const tokenAdds = () => calls(box).filter((call) => call.args[0] === "env" && call.args[1] === "add" && /^HUB_(READ|WRITE)_TOKEN$/.test(call.args[2]));
   const deploys = () => calls(box).filter((call) => call.tool === "vercel" && call.args[0] === "deploy").length;
@@ -2354,8 +2367,8 @@ test("a no to the token's list, after the repo and the board are made, leaves ou
   const token = "github_pat_ONE_example_value_0001";
   const report = join(box.root, "setup-report.json");
   const tokenList = accountList(
-    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub and deploys again",
+    "         the board can then read and write ada-gh/sample-hackathon-hub",
   );
   // Three answers: a yes to the list, a yes to "Set it up now?", and a no to the token's own list.
   const run = await runSetup(box, TERMINAL_ARGS.filter((arg) => arg !== "--skip-tokens"), { HUB_TOKEN: token, HUB_SETUP_REPORT: report }, "y\ny\nn\n");
