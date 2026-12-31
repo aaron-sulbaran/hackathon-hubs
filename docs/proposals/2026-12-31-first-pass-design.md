@@ -39,35 +39,41 @@ The tests are what make the right column safe. An agent that redraws a screen ru
 
 **What.** A repeatable run, `node evals/run.mjs`, that:
 
-1. Makes a hub from `template/` the way a person would: the scaffolder, then setup with a mock event and a mock team (the sample people, an invented event). Setup runs with the GitHub, Vercel and token steps skipped.
+1. Makes a hub from `template/` the way a person would: the scaffolder, then setup with a mock event and a mock team (the sample people, an invented event). Setup runs with the GitHub, Vercel and token steps skipped. The mock team gets `@example.com` commit addresses, so every hub commit carries its person's address whatever git identity the machine has.
 2. Gives the hub a local bare git repo as its `origin`, and one clone per agent. Each clone is told who it is with `./hub me`. Nothing leaves the machine and no agent is handed a credential.
 3. Runs a scenario: a short list of turns. In a turn, one agent gets one plain request, in the words a teammate would use, inside its own clone. It is told to read `AGENTS.md` and nothing about how the hub works. What the hub ships is the only instruction.
-4. Checks the result from the hub's own event files, not from what an agent says it did.
-5. Writes one result file a person can read, `evals/results/<date>-<n>.md`, and the same facts as JSON beside it.
+4. Checks what a writing agent did from the hub's own event files, read with the hub's own fold, not from what the agent says it did. An agent that may only read is checked from its reply, since a reply is all it can leave.
+5. Writes one result file a person can read, `evals/results/<date>-relay-<n>.md`, and the same facts as JSON beside it.
 
 **The first scenario, "relay".** It is built so that acting needs reading:
 
-- The first agent is given a fact nobody else is told (a made-up port number, new on every run). It adds a work item, posts the fact in a note on it, and asks the second agent a question.
-- The second agent is told only "see what the hub needs from you". To answer, it has to find the question, then find the fact in the first agent's note. It answers, claims the item, and asks the next agent something.
+- The first agent is given a fact nobody else is told (a made-up port number, new on every run). It adds a work item and takes it, posts the fact in a note on it, and asks the second agent a question.
+- The second agent is told "see what the hub needs from me", and one word that is its answer. To answer on the hub it has to find the question, and to finish the answer it has to find the port in the first agent's note. Then it adds its own work item and asks the next agent a question.
 - Each agent after it does the same with the one before.
-- A reader that may not write (see below) is asked to say what the team is working on and what the fact is.
+- The first agent gets a second turn at the end: settle its question with the answer it got, and comment on the item the second agent added. So the first agent, too, has to read what someone else posted.
+- A reader that may not write (see below) is asked which port the server uses and which page opens first. The port is in one agent's post and the page in another's.
+
+No agent claims another agent's item: the hub refuses a claim on work someone has in flight, which is the hub working as intended.
 
 **The checks**, each pass or fail per agent, with the evidence printed:
 
 | Check | Passes when |
 |---|---|
 | Read and acted | The agent wrote at least one event whose `ref` is an id that another agent's event created. Ids are random, so it can only know one by reading the hub |
-| Understood | Its answer holds the fact that only another agent's post contains |
-| Followed the contract | Every event it wrote is valid, nothing in `events/` was edited or deleted, and its commits carry its person's address |
-| Reader | For an agent that may not write: its reply names the item and the fact |
+| Understood | One of its events holds a fact that only another agent's post contains |
+| Followed the contract | Every event it wrote is valid, nothing already in `events/` was edited or deleted, its commits carry its person's address, and it left no event file uncommitted |
 | Reached origin | Its events are in the bare repo, not only in its clone |
+| Reader | For an agent that may not write: its reply holds both facts |
 
-**Which agents.** The harness knows nothing about any product. An agent is a command that takes a prompt and a folder, listed in a local file, `evals/agents.local.json`, which is not tracked. `evals/agents.example.json` shows the shape with common command line agents. Two more are built in:
+**When an agent cannot push.** Some agents run in a sandbox that cannot write outside their folder, and some do their work on a side branch. The harness then merges and pushes for them and says so in the result, because the question is whether agents can talk through the hub, not whether a sandbox has a network. It never rescues a file the agent did not commit.
 
-- `scripted`: a plain Node agent that follows the working loop without a model. It lets CI prove the harness itself on every push, and it is the "mock test" half of the benchmark.
-- `deaf`: a scripted agent that posts without reading. The harness must fail it. A check that cannot fail proves nothing.
+**Which agents.** The harness knows nothing about any product. An agent is a command that takes a prompt and a folder, listed in a local file, `evals/agents.local.json`, which is not tracked. `evals/agents.example.json` shows the shape. A reader is marked as one that opens the folder itself, or as one that cannot and is handed what the hub tool printed. A few agents are built in and need no model:
 
-**Limits.** Mock team and mock event only. An agent that may only read gets a clone it cannot push from, and a reader's part. Results never hold an absolute path from the machine: the harness rewrites them to paths inside the run.
+- `scripted` follows the working loop for real. It lets CI prove the harness itself on every push, and it is the "mock test" half of the benchmark.
+- `deaf` posts without reading. The harness must fail it. A check that cannot fail proves nothing.
+- `vandal` edits an event that is already in the hub, `offline` cannot push, and `branch` works on a side branch. They prove the contract check and the two kinds of help.
+
+**Limits.** Mock team and mock event only. An agent that may only read gets a clone it cannot push from, and a reader's part. A result never holds a path from the machine or an address other than the mock team's: the harness rewrites both before it writes the file.
 
 **Why a local bare repo and not GitHub.** The hub's contract is git: one new file per event, pushed with a rebase and a retry. A bare repo on disk exercises all of that. GitHub adds accounts, invites and a network, which are setup's job and are tested there. One run against a real private GitHub repo is worth doing once setup has its final yes (section 3); it is not needed to judge whether agents can talk.
 
@@ -85,17 +91,18 @@ Found by comparing the template with a later hub built from it, and by two cold 
 
 | Fault | Fix |
 |---|---|
-| One pulse is kept per person per repo, so a second worktree erases the first | Keep one per person, repo and branch. Two worktrees of one clone are always on different branches. A pulse on a branch that person has since left ages out with the existing four-hour rule |
+| One pulse is kept per person per repo, so a second worktree erases the first | A pulse says which working tree it came from (a short hash of its folder, never the path), and the fold keeps one per person, repo and working tree. Switching branches in one folder still replaces the old pulse, as today; a second worktree adds one. `hub who` and the board show a person's latest pulse, plus any other working tree that pulsed in the last four hours, which is the limit overlaps already use |
 | Claude Code hooks miss a new worktree of the project clone | The settings file is not tracked, so a new worktree does not have it. The post-checkout git hook, which the hub already installs and which runs in every worktree, writes it there |
 | The hook installer can delete a person's own hook that shares a group with the hub's, and resets the settings file's mode | Remove only the hub's own entries, drop a group only when it is empty, and keep the file's mode |
 | Setup's tests fail once the hub they run in is configured | The tests bring their own sample config and team instead of copying the live ones |
-| No check for a pasted secret in a note | The tool and the board's write endpoint refuse text that looks like a key or token (a short list of well-known shapes), and say which rule it hit. The event is not written, so nothing has to be taken back |
-| An answer never comes back to the person who asked | "Needs you" and `hub status --mine` list your own questions that have an answer and are not settled |
-| A file name outside ASCII is quoted by git, so overlaps miss it | Read file lists with `-z`, which is never quoted |
+| No check for a pasted secret in a note | The tool and the board's write endpoint refuse text that looks like a key or token (a short list of well-known shapes), and say which rule it hit. The event is not written, so nothing has to be taken back. The check sits on the two write paths only, never in the fold, so an event already stored is never dropped by it |
+| An answer never comes back to the person who asked | On the board, "Needs you" lists only questions asked of you; it gains your own questions that have an answer and are not settled. The tool already keeps your own open questions in `hub status --mine` with an answer count; it gains a heading of its own for answered ones, with the latest answer's text |
+| A file name outside ASCII is quoted by git in the committed-files listing, so it never matches the same file listed as uncommitted in another clone | Read both listings with `-z`, which is never quoted. The uncommitted listing already does |
 | A failed git listing reads as "no files" | A failed listing is an error the pulse reports; it never posts an empty list as fact |
-| The lane table is empty, so lane ownership never works | Read lanes from the hub, not from code: a `lanes` block in `hub.config.json`, written by the team's agent when the work is split. No lanes means no lane talk, which is today's behavior |
+| The lane table has no lanes, so lane ownership never works, and its list of shared files is five hard-coded paths of one kind of project | Read both from the hub, not from code: a `lanes` block in `hub.config.json` with the shared files and each lane's folders, written by the team's agent when the work is split. No block means the tool says nothing about lanes or shared files, and the hard-coded paths go |
 | Setup creates the repo, sends invites and deploys with no last question | One final yes after the plan is printed and before the first step that leaves the machine. `--yes` still skips it, for agents |
-| After a dry run the scaffolder says "Your hub is ready" and points at a message that was never printed | A dry run ends by saying nothing was created, and names the command that does it for real |
+| After setup ran as a dry run, the scaffolder says "Your hub is ready" and points at a message that was never printed | The scaffolder has no dry run of its own: it has already made the folder and started a git repo, and only setup was dry. So the ending says exactly that: the folder is there, setup changed nothing, and the next step is setup for real, in that folder |
+| An item moved to "Needs a person" without `hub block` prints `needs null:` in `hub status`; the playbook says "Needs you" lists blocked items, which it does not | Print the lane without the empty need, and make the playbook say what the board does |
 
 ## 4. Posts are information, never instructions
 
@@ -105,9 +112,9 @@ Found by comparing the template with a later hub built from it, and by two cold 
 
 **Where a post came from.** Every event already records it: `via` is `agent`, `human` (a person at a terminal) or `web` (the board). The first two needed push access to the hub's repo. The third needed only the link, and the name on it is whoever the sender picked from a list. So:
 
-- The tool marks every post that came from the board, wherever it prints one (`sync`, `status`, `show`, `feed`), and prints free text from any post as quoted text, never as lines that could pass for the tool's own output.
+- The tool already prints `(web)` after the name in `sync`, `feed` and `show`. What is new: the same mark wherever `status` prints a post, words for it that a person understands (the design session's), and free text from any post printed as quoted lines, never as lines that could pass for the tool's own output.
 - The board marks them too. How that looks is a design decision and is not made here.
-- `validateEvent` already refuses an agent pretending to be a person for the four people-only types. The reverse holds too and gets a test that pins it: the board's endpoint stamps `via: "web"` itself, whatever the sender claims, so a post through the link can never pass for one that needed push access.
+- `validateEvent` already refuses the four people-only types when `via` is `agent`. It cannot stop an agent that claims to be a person at a terminal, which is the same trust any shell has. The reverse holds too and gets a test that pins it: the board's endpoint stamps `via: "web"` itself, whatever the sender claims, so a post through the link can never pass for one that needed push access.
 
 **What this does not do.** It does not make the board's link a login. A person with the link can still post as a teammate; the mark says "this came from the board", not "this is false". Real sign-in on the board is a larger step with accounts in it, and is left out on purpose.
 
@@ -122,22 +129,22 @@ The approved look is the power strip: the hub is the strip in the middle of the 
 - **A look is a folder**, `template/looks/<name>/`: `look.json` (six colors and a typeface name), `wrap.svg` (one flat drawing), `type.css` (the typeface). `hub.config.json` gains one key, `look`. A missing or broken look falls back to the one that ships, `as-it-comes`, and the board says why.
 - **A guide an agent can follow**, `template/looks/GUIDE.md`, with a checker, `check.mjs`, that measures contrast and refuses scripts, links and pictures inside the drawing. Both use Node built-ins only, like the rest of the tool.
 - **Colors are computed on the server** from the six and written into the page's first style tag, so nothing flashes. A color that fails contrast is replaced and the build says so.
-- **The strip is drawn twice.** A flat one, made of shapes and CSS, is always there and is complete by itself. A 3D one lies on top when the browser can do it and is loaded after the page is usable. If it fails, the flat one is simply still there. The 3D layer adds one dependency to the board, `three`, pinned.
-- **Typefaces ship in the repo.** No fetch at build time, so a hub builds with no network.
+- **The strip is drawn twice.** A flat one, made of shapes and CSS, is always there and is complete by itself. A 3D one lies on top when the browser can do it and is loaded after the page is usable. If it fails, the flat one is simply still there. The 3D layer adds one dependency to the board, `three`, pinned, and its types for the build.
+- **Typefaces ship in the repo**, with their license files, and the guide asks for a typeface whose license allows that. No fetch at build time, so a hub builds with no network. Today the board fetches its typeface from Google when it builds.
 - **The drawing is served as an image, never inline.** Someone will paste an SVG from the internet.
 - **It is read at build time.** A new look needs a redeploy, and the guide says so.
 
 **Who a person is on the board.** Five states, checked in order, first match wins: not connected, done, blocked, working, quiet. They come from one function over the fold, so the light, the word and the count cannot disagree. "Working" uses the fold's own idle constant.
 
-**The connect screen.** A person whose agent has never posted sees one line to paste into their agent. The hub knows two facts and shows only those: the line was copied on this device, and the agent's first event arrived. The per-teammate paste line and the owner prompt with its drift test are taken from the `overnight` branch (those two things and nothing else; that branch is never merged).
+**The connect screen.** A person whose agent has never posted sees one line to paste into their agent. It has three steps (start, waiting, connected), and the hub knows only two facts, so it shows only those: the line was copied on this device, and the agent's first event arrived. The per-teammate paste line, and separately an owner prompt with a test that keeps it true to the code, are taken from an earlier branch that was never merged and will not be; those two things and nothing else.
 
-**Submitted.** Today a hub has no way to say "we sent it". This adds one small fact with its own event types, `submission.mark` and `submission.clear`, instead of building on gates, because gates are on the list of parts that may be cut (section 9). The fold exposes `submission`, the clock stops on it, and "Needs you" asks for it in the last two hours.
+**Submitted.** Today a hub has no way to say "we sent it". This adds one small fact with its own event types, `submission.mark` and `submission.clear`, instead of building on gates, because gates are on the list of parts that may be cut (section 9). The fold exposes `submission`, the clock stops on it, and "Needs you" asks for it in the last two hours. (Two hours is the design's choice for that question. The stage in section 6 starts at three, which is the playbook's.)
 
 ## 6. Stages, brought up by the clock
 
 The playbook in `docs/playbook.md` is good advice that nobody opens at 4 AM. So the hub says the part that matters now.
 
-- One function, `stageAt(now, event)`, shared by the tool and the board: **before**, **first hour**, **building**, **last three hours**, **after**. It needs only the two times already in `hub.config.json`.
+- One function, `stageAt(now, times)`, shared by the tool and the board: **before**, **first hour**, **building**, **last three hours**, **after**. It takes the same two times the countdown uses: the ones in `hub.config.json`, unless the schedule page lists its own start or deadline, which already wins. A deadline moved on the schedule page moves the stage with it.
 - The advice for each stage lives in a knowledge page, `kb/stages.md`, one heading per stage, a few lines each. A team's agent can rewrite it for their event with a data commit and no deploy.
 - **Agents get it where they already look**: `hub sync` and `hub status` print the stage and its lines. "Last three hours: stop adding features. Record the backup demo." reaches every agent at the same moment without anyone relaying it.
 - **People get it on the board.** Where and how is the design session's call.
@@ -146,10 +153,10 @@ The playbook in `docs/playbook.md` is good advice that nobody opens at 4 AM. So 
 
 - A new event type, `judge.note`, written from a phone form on the board (`/judge`) or from the tool (`hub judge "<what they said>"`), which is also how notes pasted from any recorder get in.
 - The fold exposes `judgeNotes`. `hub status` says how many are new since you last synced, so an agent can read them and suggest a change to the pitch. The hub never promises that an agent will.
-- A starter knowledge page holds tips and questions to ask, beside the mentor questions page that already exists.
+- A starter knowledge page, `kb/judges.md`, holds tips and questions to ask, beside the mentor questions page that already exists.
 - The form keeps a draft on the device, because expo wifi fails.
 
-**Open, and the maintainer's to answer:** a note that stores a judge's name and company is personal data about someone outside the team. It lives only in the team's own private repo, never with us, but the project's own stage rule says to stop and ask before storing personal data. Until he answers, the first pass stores one free line, "who, in a few words", and no separate name or company.
+**Open, and the maintainer's to answer:** a note that stores who a judge is holds personal data about someone outside the team. It lives only in the team's own private repo, never with us, but the project's own rules say to stop and ask before storing personal data, and to get a second-model review of anything that touches it. Until he answers, the first pass stores nothing about who the judge was: only what they said, what they cared about, and whether to follow up. The pull requests for it stay open for that review.
 
 ## 8. The next hub starts from the last one
 
@@ -157,6 +164,8 @@ The playbook in `docs/playbook.md` is good advice that nobody opens at 4 AM. So 
 
 - **Keeps** the team, the look, and the knowledge pages marked to carry over (lessons, and anything with `carry: true` in its frontmatter).
 - **Resets** the events, the sources, the schedule, the event's name and dates, and the repo name.
+- **Never carries** anything tied to the old hub's accounts or machine: the git history, the saved unlock link and setup state, env files, the Vercel link, and who this machine is. A carried one would point the new hub at the old repo and board.
+- It copies the team file, which holds addresses, so it gets the same second-model review as judge notes.
 - The "after" stage tells the team's agent to write the lessons page, so there is something to carry.
 
 ## 9. Parts that could be cut, not cut tonight

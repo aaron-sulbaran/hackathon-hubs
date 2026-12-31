@@ -1,6 +1,8 @@
 # Proposal: a save happens once, and a wait shows
 
-December 31, 2026. Status: plan A chosen, with the changes below. No code yet; the build waits for the maintainer's go. Read and tried on `main` at 8a249ee.
+December 31, 2026. Status: built and on `main` (plan A, with the changes below), the same night. Read and tried on `main` at 8a249ee.
+
+Two things changed while it was built. The guard lives in a plain function, `lib/web/act.ts`, with its own tests, and the action buttons on one card turn off together while that card saves. And "Move to" got a small rule of its own, `lib/web/move-lane.ts`: the lane you picked shows until newer server data for that item arrives, then the item's real lane wins. A line-by-line review found two ways the first version of that rule could leave the menu showing a lane that was no longer true; both are fixed and pinned by tests.
 
 ## The choice: plan A, with three changes
 
