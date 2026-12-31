@@ -1,12 +1,14 @@
-// The sample team at six moments of its weekend, for the home page.
+// The sample team at six moments of its weekend, for the home page, and a seventh that fills the page.
 // The tests fold these events (tests/web/home.test.ts), and the same events can be written
 // to a folder so the board shows that moment:
 //
 //   node tests/fixtures/home-states.mjs blocked          writes the folder and prints how to open it
 //   node tests/fixtures/home-states.mjs blocked --dev    writes it and starts `pnpm dev` on it
 //
-// Moments: empty, connecting, blocked, last-hours, submitted, closed.
+// Moments: empty, connecting, blocked, last-hours, submitted, closed, full.
 // The team, the dates and the pages come from tests/fixtures/demo-hub; only the events differ.
+// "full" is for looking at, not for the data tests: six people, long names and tasks, a path
+// of 60 characters, and four rows that need Ada. It brings its own team of six.
 // Plain Node, built-ins and lib/hub only.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +23,7 @@ export const config = JSON.parse(readFileSync(path.join(DEMO_HUB, 'hub.config.js
 export const startMs = Date.parse(config.event.startsAt);
 export const deadlineMs = Date.parse(config.event.submitBy);
 
-export const MOMENTS = ['empty', 'connecting', 'blocked', 'last-hours', 'submitted', 'closed'];
+export const MOMENTS = ['empty', 'connecting', 'blocked', 'last-hours', 'submitted', 'closed', 'full'];
 const PROJECT_REPO = 'open-late';
 
 /** A time on the event's own clock, which the sample event keeps at five hours behind UTC. */
@@ -66,6 +68,37 @@ function buildingEvents(post) {
   post(at(SUN, '02:10'), 'ada', 'agent', 'pulse', 'pulse', { data: { repo: PROJECT_REPO, branch: 'ada/results-card', files: ['components/results-card.tsx'], item: 't-card' } });
 }
 
+/** A path of exactly 60 characters. */
+const LONG_PATH = 'packages/storefront/components/result/nearest-open-store.tsx';
+
+const member = (id, name, focus) => ({ id, name, focus, github: `${id}-example`, githubId: null, emails: [] });
+/** The sample team and three more, with names and work long enough to test where a row breaks. */
+const fullTeam = {
+  ...team,
+  people: [
+    ...team.people,
+    member('maximiliana', 'Maximiliana Example', 'Demo video, pitch and everything the judges read'),
+    member('bartholomew', 'Bartholomew Example', 'Map, location and the data behind them'),
+    member('wilhelmina', 'Wilhelmina Example', 'Search ranking and the price data'),
+  ],
+};
+
+/** Sunday, 2:14 AM, with three more people: a second block, a proposed decision, long words everywhere. */
+function fullEvents(post) {
+  post(at('16', '22:10'), 'maximiliana', 'agent', 'item.add', 'Record the backup demo video and upload it where the judges can open it without an account', { agent: 'codex', ref: 't-video', data: { why: 'the wifi in the hall drops' } });
+  post(at('16', '22:11'), 'bartholomew', 'agent', 'item.add', 'Open the map on the visitor’s own position, and fall back to the city center when they say no', { agent: 'gemini', ref: 't-mapp', data: { why: 'the demo starts on the map' } });
+  post(at('16', '22:12'), 'wilhelmina', 'agent', 'item.add', 'Rank the search results by distance first and by opening hours second', { ref: 't-rank', data: { why: 'judges will search' } });
+  post(at(SUN, '00:40'), 'maximiliana', 'agent', 'item.claim', 'Record the backup demo video and upload it where the judges can open it without an account', { agent: 'codex', ref: 't-video' });
+  post(at(SUN, '01:05'), 'bartholomew', 'agent', 'item.claim', 'Open the map on the visitor’s own position, and fall back to the city center when they say no', { agent: 'gemini', ref: 't-mapp' });
+  post(at(SUN, '01:20'), 'wilhelmina', 'agent', 'item.claim', 'Rank the search results by distance first and by opening hours second', { ref: 't-rank' });
+  post(at(SUN, '01:50'), 'bartholomew', 'agent', 'item.block', 'Open the map on the visitor’s own position, and fall back to the city center when they say no', { agent: 'gemini', ref: 't-mapp', text: 'Needs someone to decide whether the map may ask for the visitor’s position before the first search', data: { needs: 'team' } });
+  post(at(SUN, '01:55'), 'wilhelmina', 'agent', 'decision.propose', 'Show the nearest open store first, and leave the price filter for after the demo', { ref: 'd-near', data: { why: 'The price data is only complete for a third of the stores.' } });
+  post(at(SUN, '02:07'), 'maximiliana', 'agent', 'pulse', 'pulse', { agent: 'codex', data: { repo: PROJECT_REPO, branch: 'maximiliana/backup-demo-video-and-upload', files: ['docs/demo-script.md', LONG_PATH, 'public/demo/backup.mp4', 'scripts/upload-demo.mjs', 'scripts/record-demo.mjs'], item: 't-video' } });
+  post(at(SUN, '02:08'), 'wilhelmina', 'agent', 'pulse', 'pulse', { data: { repo: PROJECT_REPO, branch: 'wilhelmina/rank-by-distance-then-hours', files: [LONG_PATH, 'lib/search/rank.ts'], item: 't-rank' } });
+  post(at(SUN, '02:11'), 'bartholomew', 'agent', 'pulse', 'pulse', { agent: 'gemini', data: { repo: PROJECT_REPO, branch: 'bartholomew/map-position', files: ['components/map.tsx'], item: 't-mapp' } });
+  post(at(SUN, '02:12'), 'maximiliana', 'agent', 'note', 'First take recorded, two minutes forty. The search step is too slow on camera, so the second take starts on the results.', { agent: 'codex', ref: 't-video' });
+}
+
 /** The same team later on Sunday: the block is gone, the work is in, nobody has posted since 7:02 AM. */
 function finishingEvents(post) {
   post(at(SUN, '02:20'), 'ada', 'web', 'item.update', 'Project added to the hosting account.', { ref: 't-depl', data: { lane: 'in_flight' } });
@@ -79,7 +112,7 @@ function finishingEvents(post) {
 /**
  * One moment: the events so far, and the clock.
  * @param {string} name one of MOMENTS
- * @returns {{ name: string, nowMs: number, who: string, events: any[] }}
+ * @returns {{ name: string, nowMs: number, who: string, events: any[], team: any }}
  */
 export function homeMoment(name) {
   const { events, post } = builder();
@@ -106,10 +139,15 @@ export function homeMoment(name) {
     buildingEvents(post);
     finishingEvents(post);
     nowMs = at(SUN, '09:30');
+  } else if (name === 'full') {
+    buildingEvents(post);
+    fullEvents(post);
+    events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    return { name, nowMs: at(SUN, '02:14'), who: 'ada', events, team: fullTeam };
   } else {
     throw new Error(`No moment "${name}". Pick one of: ${MOMENTS.join(', ')}`);
   }
-  return { name, nowMs, who: 'ada', events };
+  return { name, nowMs, who: 'ada', events, team };
 }
 
 /** Write the moment as a hub folder the board can read with HUB_LOCAL_DIR. Returns the folder. */
@@ -118,6 +156,7 @@ export function writeMoment(name, folder = path.join(tmpdir(), `hub-home-${name}
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
   for (const part of ['team.json', 'hub.config.json', 'kb', 'docs']) cpSync(path.join(DEMO_HUB, part), path.join(folder, part), { recursive: true });
+  if (moment.team !== team) writeFileSync(path.join(folder, 'team.json'), `${JSON.stringify(moment.team, null, 2)}\n`);
   for (const event of moment.events) {
     const file = path.join(folder, eventRelPath(event));
     mkdirSync(path.dirname(file), { recursive: true });
