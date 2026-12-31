@@ -6,13 +6,16 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  rmSync,
   readdirSync,
   readlinkSync,
   realpathSync,
   statSync,
   symlinkSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -238,7 +241,26 @@ export async function main(argv = process.argv.slice(2)) {
     return 0;
   }
 
-  const setup = spawnSync(process.execPath, [setupScript, ...opts.setupArgs], { cwd: target, stdio: "inherit" });
+  // Setup reports how it ended in this file; it lives outside the new hub and goes once read.
+  const reportDir = mkdtempSync(join(tmpdir(), "create-hackathon-hub-"));
+  const reportFile = join(reportDir, "setup-report.json");
+  const setup = spawnSync(process.execPath, [setupScript, ...opts.setupArgs], {
+    cwd: target,
+    stdio: "inherit",
+    env: { ...process.env, HUB_SETUP_REPORT: reportFile },
+  });
+  let report = null;
+  try {
+    const parsed = JSON.parse(readFileSync(reportFile, "utf8"));
+    if (parsed && Array.isArray(parsed.byHand)) report = parsed;
+  } catch {
+    report = null;
+  }
+  rmSync(reportDir, { recursive: true, force: true });
+
+  // A no and a yes nobody could give have already been explained by setup itself.
+  if (setup.status === 4) return 0;
+  if (setup.status === 5) return 5;
   if (setup.status !== 0) {
     console.error(`\nSetup did not finish. Fix the problem above, then resume with:\n  ${resume}`);
     return setup.status || 1;
@@ -261,6 +283,15 @@ export async function main(argv = process.argv.slice(2)) {
         "Changed your mind? Delete the folder.",
       ].join("\n"),
     );
+    return 0;
+  }
+
+  if (!report) {
+    console.log(`\nSetup has finished in ${shown}. If it marked a step "By hand" above, do that step first.\nNext: cd ${shown}, then send your team the message setup printed above.`);
+    return 0;
+  }
+  if (report.byHand.length) {
+    console.log(`\nThe folder ${shown} is set up. The steps marked "By hand" above are still yours.\nWhen they are done: cd ${shown} && ./hub setup`);
     return 0;
   }
 

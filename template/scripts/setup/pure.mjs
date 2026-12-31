@@ -448,9 +448,52 @@ export function buildPlan(facts) {
 }
 
 // What setup is about to do in the owner's accounts: the lines of the list shown before the one yes.
-// A stub until the feature is built; the tests in tests/hub/setup-test.mjs say what it returns.
-export function accountActions() {
-  throw new Error("not implemented");
+export function accountActions(facts) {
+  const lines = [];
+  const ghLoggedIn = Boolean(facts.gh?.loggedIn);
+  const githubActive = !facts.skipGithub && ghLoggedIn;
+
+  let githubLine = false;
+  if (!facts.deployOnly && githubActive && !facts.originExists) {
+    lines.push(`GitHub   creates the private repo ${facts.plannedRepo} and pushes this folder to it`);
+    githubLine = true;
+  } else if (!facts.deployOnly && !facts.skipGithub && facts.originExists && facts.unpushed) {
+    lines.push(`GitHub   pushes this folder to ${facts.repo}`);
+    githubLine = true;
+  }
+
+  const invites = facts.invitesToSend ?? [];
+  if (!facts.deployOnly && githubActive && invites.length) {
+    const joined = invites.join(", ");
+    lines.push(githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
+  }
+
+  const vercelActive = !facts.skipVercel && Boolean(facts.vercel?.installed) && Boolean(facts.vercel?.loggedIn);
+  if (vercelActive) {
+    const project = facts.vercelProject;
+    const scope = facts.vercel.scope || "?";
+    if (!facts.vercelLinked) {
+      if (facts.vercelProjectReused) {
+        lines.push(`Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
+        lines.push("         this replaces what that project shows now");
+      } else {
+        lines.push(`Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
+      }
+    } else if (facts.newKey) {
+      lines.push(`Vercel   sets a new key on ${project} and deploys again`);
+      lines.push("         everyone has to open the new unlock link");
+    } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (facts.repo && !facts.hubRepoSet) || facts.needsDeploy) {
+      lines.push(`Vercel   deploys ${project} again`);
+    }
+
+    if (!facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet) {
+      const repo = facts.repo || facts.plannedRepo;
+      const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
+      lines.push(`Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${repo}`);
+    }
+  }
+
+  return lines;
 }
 
 export function renderPlan(plan) {

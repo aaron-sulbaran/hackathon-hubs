@@ -24,6 +24,7 @@ import {
   parseJsonOutput,
   parseVercelWhoami,
   vercelFailure,
+  accountActions,
   buildPlan,
   checkTeam,
   collectAliases,
@@ -58,6 +59,7 @@ const HELP = `./hub setup [options]
 Sets up this hub: event, team, onboarding prompt, private GitHub repo, invites,
 the board on Vercel, and the message for your team. Run it again any time; it
 picks up where it stopped and never redoes finished work.
+Setup names the accounts it will use, asks about your event and team, then asks once more before it creates anything.
 
   --yes                    never ask; for coding agents. Needs --name and --person while the
                            event and team are still the samples, and never takes over an existing
@@ -103,7 +105,9 @@ Live mode
   --skip-tokens            do not offer live mode this run
 
 Exit codes: 0 done (some steps may be by hand), 1 stopped on a problem,
-2 everything ran but the board check from outside failed.
+2 everything ran but the board check from outside failed, 3 unexpected failure,
+4 you said no at the accounts question, 5 setup needed a yes and nobody could
+give it.
 `;
 
 const OPTIONS = {
@@ -674,6 +678,7 @@ function stepGithub(ctx) {
   if (!origin.ok) {
     const repoName = ctx.opts["repo-name"] ?? `${ctx.config.event.slug}-hub`;
     if (ctx.opts["skip-github"] || !ctx.facts.gh.loggedIn) {
+      if (!ctx.opts["skip-github"] && !ctx.facts.gh.loggedIn) markByHand(ctx, "github");
       printManualRepo(ctx, repoName);
       return;
     }
@@ -737,6 +742,34 @@ function setEnv(ctx, name, value, { sensitive }) {
   say(`  Set ${name} for production.`);
   // A variable reaches the board only with the next deploy; remembered in case that deploy fails.
   ctx.state.needsDeploy = true;
+}
+
+function vercelProjectName(ctx, slug = ctx.config.event.slug) {
+  return ctx.opts["vercel-project"] ?? ctx.state.vercelProject ?? `${slug}-hub`;
+}
+
+// Read-only version of the check in linkProject, so a run that would stop
+// there stops before the accounts list and before anything is created.
+function checkVercelProject(ctx, slug) {
+  const project = vercelProjectName(ctx, slug);
+  if (existsSync(join(ctx.hubDir, ".vercel", "project.json")) || !vercelReady(ctx)) return { project, reused: false, error: null };
+  if (!vercel(ctx, ["project", "inspect", project]).ok) return { project, reused: false, error: null };
+  const madeBySetup = ctx.state.vercelProject === project;
+  if (!madeBySetup && ctx.opts["vercel-project"] !== project) {
+    const scope = ctx.facts.vercel.scope;
+    return {
+      project,
+      reused: false,
+      error:
+        `A Vercel project named ${project} already exists in scope ${scope}. Setup does not take over a project it did not make.\n` +
+        `Reuse it on purpose with --vercel-project ${project} (setup then makes a new unlock key), or pick another name with --vercel-project <name>.`,
+    };
+  }
+  return { project, reused: !madeBySetup, error: null };
+}
+
+function markByHand(ctx, key) {
+  if (!ctx.byHand.includes(key)) ctx.byHand.push(key);
 }
 
 // Never takes over a Vercel project setup did not make, unless it was named on purpose.
@@ -882,6 +915,7 @@ async function stepBoard(ctx) {
     return;
   }
   if (!vercelReady(ctx)) {
+    markByHand(ctx, "board");
     printManualBoard(ctx);
     return;
   }
@@ -1100,6 +1134,39 @@ async function gatherPlanFacts(ctx) {
   const linked = existsSync(join(ctx.hubDir, ".vercel", "project.json"));
   const names = vercelReady(ctx) && linked ? productionEnvNames(ctx) : null;
   const ownerLogin = (ctx.facts.gh.login || "").toLowerCase();
+
+  const vercelProjectCheck = checkVercelProject(ctx, event.slug);
+  if (vercelProjectCheck.error) stops.push(vercelProjectCheck.error);
+
+  // Only people setup will really invite: anyone with access or a pending
+  // invite is left out, by the same read-only calls invite() makes.
+  let invitesToSend = people
+    .filter((person) => person.id !== owner && person.github && person.github.toLowerCase() !== ownerLogin && isGithubLogin(person.github))
+    .map((person) => person.github);
+  if (repo && ctx.facts.gh.loggedIn && invitesToSend.length) {
+    const pending = sh(ctx, "gh", ["api", `repos/${repo}/invitations`, "--jq", ".[].invitee.login"]);
+    const invited = new Set(pending.ok ? pending.out.split("\n").map((login) => login.trim().toLowerCase()).filter(Boolean) : []);
+    invitesToSend = invitesToSend.filter(
+      (login) => !invited.has(login.toLowerCase()) && !sh(ctx, "gh", ["api", `repos/${repo}/collaborators/${login}`, "--silent"]).ok,
+    );
+  }
+
+  // Something to push: commits the remote branch does not have yet, or setup
+  // files on disk that the GitHub step is about to commit and push.
+  let unpushed = false;
+  if (gitRepo && origin.ok) {
+    if (git(ctx, ["rev-parse", "--verify", "-q", "HEAD"]).ok) {
+      const remoteRef = `refs/remotes/origin/${currentBranch(ctx)}`;
+      unpushed = git(ctx, ["rev-parse", "--verify", "-q", remoteRef]).ok
+        ? (Number(git(ctx, ["rev-list", "--count", `${remoteRef}..HEAD`]).out) || 0) > 0
+        : true;
+    }
+    if (!unpushed) {
+      const present = SETUP_PATHS.filter((path) => existsSync(join(ctx.hubDir, path)));
+      if (present.length) unpushed = git(ctx, ["status", "--porcelain", "--", ...present]).out !== "";
+    }
+  }
+
   return {
     ...ctx.facts,
     eventConfirmed: Boolean(ctx.state.eventConfirmed),
@@ -1115,12 +1182,14 @@ async function gatherPlanFacts(ctx) {
     gitRepo,
     uncommitted: !gitRepo || git(ctx, ["status", "--porcelain"]).out !== "",
     originExists: origin.ok,
-    unpushed: false,
+    unpushed,
     plannedRepo: `${ctx.opts["github-owner"] ?? (ctx.facts.gh.login || "<you>")}/${ctx.opts["repo-name"] ?? `${event.slug}-hub`}`,
     repo,
     skipGithub: Boolean(ctx.opts["skip-github"]),
-    invitesToSend: people.filter((person) => person.id !== owner && person.github && person.github.toLowerCase() !== ownerLogin).map((person) => person.github),
-    vercelProject: ctx.opts["vercel-project"] ?? ctx.state.vercelProject ?? `${event.slug}-hub`,
+    invitesToSend,
+    vercelProject: vercelProjectCheck.project,
+    vercelProjectReused: vercelProjectCheck.reused,
+    vercelProjectError: vercelProjectCheck.error,
     stops,
     skipVercel: Boolean(ctx.opts["skip-vercel"]),
     vercelLinked: linked,
@@ -1132,9 +1201,48 @@ async function gatherPlanFacts(ctx) {
     deployOnly: deployOnly(ctx.opts, ctx.state),
     deployed: Boolean(ctx.state.boardUrl),
     boardUrl: ctx.state.boardUrl ?? "",
+    needsDeploy: Boolean(ctx.state.needsDeploy),
+    tokenFromEnv: Boolean(ctx.opts.yes && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN)),
+    separateTokens: Boolean(ctx.opts["separate-tokens"]),
     tokensSet: Boolean(ctx.state.tokensSet) && !ctx.opts.tokens,
     wantTokens: Boolean(ctx.opts.tokens || (ctx.opts.yes && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN))),
   };
+}
+
+// ---------- the one yes, and the report for whoever started setup ----------
+
+function printAccountActions(actions) {
+  say("  Next, setup does this in your accounts:");
+  for (const line of actions) say(`    ${line}`);
+}
+
+// Shows what setup is about to do in the owner's accounts and, without --yes,
+// asks once. Returns 0 to go on, 4 when the person says no, and 5 when a yes
+// was needed and nobody could give it.
+async function confirmAccountActions(ctx) {
+  const facts = await gatherPlanFacts(ctx);
+  if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
+  const actions = accountActions(facts);
+  if (actions.length === 0) return 0;
+  printAccountActions(actions);
+  if (ctx.opts.yes) return 0;
+  say("");
+  const answer = await ctx.asker.prompt("  Do it now? (y/N) ");
+  if (answer === null) {
+    say("");
+    say("Setup needs a yes before it creates anything. Show your person the list above, then run it again with --yes.");
+    return 5;
+  }
+  if (/^y/i.test(answer)) return 0;
+  say("  Nothing was created and nobody was invited. Your answers are saved in this folder.");
+  say("  When you are ready: ./hub setup");
+  return 4;
+}
+
+function writeSetupReport(ctx) {
+  const path = process.env.HUB_SETUP_REPORT;
+  if (!path) return;
+  writeJsonIfChanged(path, { byHand: ctx.byHand });
 }
 
 // ---------- main ----------
@@ -1161,6 +1269,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     config: null,
     team: null,
     createdRepo: "",
+    byHand: [],
     boardCheckFailed: false,
     inviteOutstanding: false,
     printLink: shouldPrintLink({ stdoutIsTTY: process.stdout.isTTY, yes: opts.yes, printLink: opts["print-link"] }),
@@ -1179,6 +1288,11 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       say("Dry run: nothing below has happened. Each line says what ./hub setup would do.\n");
       const facts = await gatherPlanFacts(ctx);
       say(renderPlan(buildPlan(facts)));
+      const actions = accountActions(facts);
+      if (actions.length) {
+        say("");
+        printAccountActions(actions);
+      }
       if (facts.stops.length) say(`\nThe real run would stop:\n${facts.stops.map((message) => `  ${message}`).join("\n")}`);
       return 0;
     }
@@ -1195,6 +1309,8 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       return ctx.boardCheckFailed ? 2 : 0;
     }
     if (onlyDeploy) {
+      const gate = await confirmAccountActions(ctx);
+      if (gate) return gate;
       await stepBoard(ctx);
       return ctx.boardCheckFailed ? 2 : 0;
     }
@@ -1202,10 +1318,13 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     await stepTeam(ctx);
     stepPrompt(ctx);
     stepSeed(ctx);
+    const gate = await confirmAccountActions(ctx);
+    if (gate) return gate;
     stepGithub(ctx);
     await stepBoard(ctx);
     await stepTokens(ctx);
     stepMessage(ctx);
+    writeSetupReport(ctx);
     return ctx.boardCheckFailed ? 2 : 0;
   } catch (error) {
     if (error instanceof SetupError) {

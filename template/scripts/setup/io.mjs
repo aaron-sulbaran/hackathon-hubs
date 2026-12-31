@@ -137,8 +137,9 @@ export function createAsker({ input = process.stdin, output = process.stdout } =
     }
     return rl;
   }
-  // The answer, or "" once input has ended (then `ended` is true).
-  async function line(question) {
+  // The trimmed line, or null when input ended with no line at all. An empty
+  // line a person typed stays "", which `ended` alone cannot tell apart.
+  async function readLine(question) {
     open();
     if (question) echo.write(question);
     if (queued.length) {
@@ -146,11 +147,14 @@ export function createAsker({ input = process.stdin, output = process.stdout } =
       if (!input.isTTY && question) output.write("\n");
       return text.trim();
     }
-    if (closed) return "";
+    if (closed) return null;
     const text = await new Promise((resolve) => waiting.push(resolve));
     if (text !== null && !input.isTTY && question) output.write("\n");
-
-    return (text ?? "").trim();
+    return text === null ? null : text.trim();
+  }
+  // The answer, or "" once input has ended (then `ended` is true).
+  async function line(question) {
+    return (await readLine(question)) ?? "";
   }
   return {
     get ended() {
@@ -159,6 +163,10 @@ export function createAsker({ input = process.stdin, output = process.stdout } =
     async ask(question, fallback = "") {
       const answer = await line(fallback ? `${question} [${fallback}]: ` : `${question}: `);
       return answer === "" ? fallback : answer;
+    },
+    // Prints the prompt as given; the trimmed line, or null when input ended.
+    async prompt(question) {
+      return readLine(question);
     },
     async confirm(question, defaultYes) {
       const answer = (await line(`${question} ${defaultYes ? "[Y/n]" : "[y/N]"}: `)).toLowerCase();
