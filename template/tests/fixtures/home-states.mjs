@@ -25,6 +25,10 @@ export const startMs = Date.parse(config.event.startsAt);
 export const deadlineMs = Date.parse(config.event.submitBy);
 
 export const MOMENTS = ['empty', 'connecting', 'blocked', 'last-hours', 'submitted', 'closed', 'full'];
+/** One more, for the connect screen: only Ada, who set the hub up, is connected. The others are next. */
+export const CONNECT_MOMENTS = ['first-in'];
+/** The sample hub's config names no repo. The connect screen needs one for the line, so a started board gets this. */
+export const SAMPLE_REPO = 'ada-example/sample-hackathon-hub';
 const PROJECT_REPO = 'open-late';
 
 /** A time on the event's own clock, which the sample event keeps at five hours behind UTC. */
@@ -126,6 +130,9 @@ export function homeMoment(name) {
   } else if (name === 'connecting') {
     post(at(FRI, '19:18'), 'grace', 'agent', 'note', 'Connected, on Claude Code.');
     nowMs = at(FRI, '19:19');
+  } else if (name === 'first-in') {
+    post(at(FRI, '19:18'), 'ada', 'agent', 'note', 'Connected, on Claude Code.');
+    nowMs = at(FRI, '19:19');
   } else if (name === 'blocked') {
     buildingEvents(post);
     nowMs = at(SUN, '02:14');
@@ -148,7 +155,7 @@ export function homeMoment(name) {
     events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     return { name, nowMs: at(SUN, '02:14'), who: 'ada', events, team: fullTeam };
   } else {
-    throw new Error(`No moment "${name}". Pick one of: ${MOMENTS.join(', ')}`);
+    throw new Error(`No moment "${name}". Pick one of: ${[...MOMENTS, ...CONNECT_MOMENTS].join(', ')}`);
   }
   return { name, nowMs, who: 'ada', events, team };
 }
@@ -170,15 +177,21 @@ export function writeMoment(name, folder = path.join(tmpdir(), `hub-home-${name}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [name, ...rest] = process.argv.slice(2);
-  if (!MOMENTS.includes(name)) {
-    console.error(`Usage: node tests/fixtures/home-states.mjs <${MOMENTS.join('|')}> [--dev]`);
+  const all = [...MOMENTS, ...CONNECT_MOMENTS];
+  // --now <time> moves the board's clock on from the moment's own, to see what a page says later (ten minutes of waiting).
+  const later = rest.includes('--now') ? rest[rest.indexOf('--now') + 1] : undefined;
+  if (!all.includes(name) || (later !== undefined && Number.isNaN(Date.parse(later)))) {
+    console.error(`Usage: node tests/fixtures/home-states.mjs <${all.join('|')}> [--dev] [--now 2027-01-15T19:30:00-05:00]`);
     process.exit(2);
   }
-  const { folder, nowIso } = writeMoment(name);
+  const written = writeMoment(name);
+  const folder = written.folder;
+  const nowIso = later === undefined ? written.nowIso : new Date(Date.parse(later)).toISOString();
+  const repo = process.env.HUB_REPO ?? SAMPLE_REPO;
   console.log(`Wrote the "${name}" moment to ${folder}`);
-  console.log(`Open it: HUB_LOCAL_DIR=${folder} HUB_NOW=${nowIso} pnpm dev`);
+  console.log(`Open it: HUB_LOCAL_DIR=${folder} HUB_NOW=${nowIso} HUB_REPO=${repo} pnpm dev`);
   if (rest.includes('--dev')) {
-    const started = spawnSync('pnpm', ['dev'], { stdio: 'inherit', env: { ...process.env, HUB_LOCAL_DIR: folder, HUB_NOW: nowIso } });
+    const started = spawnSync('pnpm', ['dev'], { stdio: 'inherit', env: { ...process.env, HUB_LOCAL_DIR: folder, HUB_NOW: nowIso, HUB_REPO: repo } });
     process.exit(started.status ?? 1);
   }
 }
