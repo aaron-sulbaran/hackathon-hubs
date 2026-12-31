@@ -75,12 +75,12 @@ export function gateViews(board: Board, repo: string | null): GateView[] {
 
 /** One row of the "Questions to ask mentors" list: a question view plus the text to read aloud. */
 export interface MentorQuestionView extends QuestionView {
-  /** The whole question, without its "Mentor question:" or "Organizer question:" prefix. textHtml holds only the detail after it. */
+  /** The whole question, without its "Mentor question:", "Sponsor question:" or "Organizer question:" prefix. textHtml holds only the detail after it. */
   ask: string;
   kind: AskKind;
 }
 
-/** The mentor and organizer questions, in the order kb/mentor-questions.md gives (see orderMentorQuestions). */
+/** The mentor, sponsor and organizer questions, in the order kb/mentor-questions.md gives (see orderMentorQuestions). */
 export function mentorQuestionViews(board: Board, order: string[] | null, repo: string | null): MentorQuestionView[] {
   const ordered = new Set(orderMentorQuestions(board.questions, order).map((question) => question.id));
   const views = new Map(questionViews({ ...board, questions: board.questions.filter((question) => ordered.has(question.id)) }, repo).map((view) => [view.question.id, view]));

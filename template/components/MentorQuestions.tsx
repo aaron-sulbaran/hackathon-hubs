@@ -14,7 +14,7 @@ import { StatusGlyph } from "./StatusGlyph";
 import { useDraft } from "./useDraft";
 import { useNow } from "./useNow";
 
-// Every question the team wants to put to a mentor or an organizer, as one
+// Every question the team wants to put to a mentor, a sponsor or an organizer, as one
 // numbered list to read off a phone. Tap a row for its answers and a box to
 // add what the mentor said. Order comes from kb/mentor-questions.md, with the
 // ones still to ask first. The list folds under its heading: open while
