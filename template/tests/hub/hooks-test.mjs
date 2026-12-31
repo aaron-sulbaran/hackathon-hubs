@@ -1,9 +1,9 @@
 // Git hooks for any agent: install, never overwrite a foreign hook, pre-push refuses bad identities.
 // Everything runs against a temp copy of the hub with a temp remote, never the real hub.
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,11 @@ function ok(args, cwd, extraEnv) {
   if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
   return result.stdout.trim();
 }
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });

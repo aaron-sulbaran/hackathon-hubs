@@ -1,9 +1,9 @@
 // Pulse: fold, advice text, and the CLI against throwaway repos with a fake origin.
 // Run: node --test tests/hub/*-test.mjs
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -94,6 +94,11 @@ function edit(clone, file, text) {
 function pulseCount() {
   return loadBoard(hubClone).data.pulses.length;
 }
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });

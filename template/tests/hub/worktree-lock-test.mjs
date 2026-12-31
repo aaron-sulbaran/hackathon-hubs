@@ -1,9 +1,9 @@
 // The repo lock must work in a git worktree, where .git is a file, not a folder.
 // Run: node --test tests/hub/worktree-lock-test.mjs
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,10 +25,16 @@ const BASE_TMP = process.env.HUB_TEST_TMP ?? tmpdir();
 let worktree;
 let lockPath;
 let withRepoLock;
+let root;
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(async () => {
   mkdirSync(BASE_TMP, { recursive: true });
-  const root = mkdtempSync(join(BASE_TMP, 'hub-worktree-lock-'));
+  root = mkdtempSync(join(BASE_TMP, 'hub-worktree-lock-'));
   const clone = join(root, 'clone');
   mkdirSync(clone);
   sh(['init', '-q', '-b', 'main'], clone);
