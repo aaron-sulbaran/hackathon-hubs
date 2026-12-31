@@ -22,9 +22,12 @@ import { spawnSync } from 'node:child_process';
 
 const HUB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_SCRIPTS = ['session-start.mjs', 'prompt-sync.mjs', 'stop-check.mjs'];
-// A command as this installer writes it: node, then the path to one of the hub's hook scripts, in quotes or not.
-// Anything else that only mentions such a path (another program, a file with a longer name) is a person's own.
-const OUR_COMMANDS = HOOK_SCRIPTS.map((script) => new RegExp(`^node\\s+"?[^"]*scripts/hooks/${script.replace('.', '\\.')}"?\\s*$`));
+// A command as this installer writes it: node, then one path to one of the hub's hook scripts, in quotes or not, and nothing else.
+// Anything that only mentions such a path (another program, a second command, a flag, a folder or file with a longer name) is a person's own.
+const OUR_COMMANDS = HOOK_SCRIPTS.map((script) => {
+  const ours = `scripts/hooks/${script.replace('.', '\\.')}`;
+  return new RegExp(`^node\\s+(?:"(?:[^"]*/)?${ours}"|(?:\\S*/)?${ours})\\s*$`);
+});
 export const GIT_HOOK_MARKER = '# hub-managed hook (hackathon hub)';
 const GIT_HOOKS = ['post-commit', 'post-checkout', 'pre-push'];
 
@@ -157,7 +160,11 @@ export function installHooks(argv) {
     if (existingMode !== null) chmodSync(temp, existingMode);
     renameSync(temp, settingsPath);
   } catch (writeError) {
-    rmSync(temp, { force: true });
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // The sentence below is what the person needs; a temp file that cannot be removed either changes nothing in it.
+    }
     return { data: null, error: `Could not write ${settingsPath} (${writeError instanceof Error ? writeError.message : writeError}). Nothing was changed.` };
   }
 

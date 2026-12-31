@@ -139,6 +139,10 @@ test("the installer takes out only what it wrote: lookalikes, a group's own keys
   const lookalikes = [
     { type: 'command', command: 'node scripts/hooks/session-start.mjs.bak' },
     { type: 'command', command: 'echo scripts/hooks/stop-check.mjs' },
+    { type: 'command', command: 'node /tmp/first.mjs && node /tmp/scripts/hooks/session-start.mjs' },
+    { type: 'command', command: 'node --inspect scripts/hooks/session-start.mjs' },
+    { type: 'command', command: 'node my-scripts/hooks/session-start.mjs' },
+    { type: 'command', command: 'node "/tmp/my scripts/hooks/session-start.mjs"' },
   ];
   const theirs = {
     SessionStart: [
