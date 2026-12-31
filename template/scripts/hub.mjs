@@ -935,7 +935,7 @@ export function syncReport(options = {}) {
     const kbChanged = entries.filter(([, path]) => /^kb\/.+\.md$/.test(path));
     if (kbChanged.length) {
       posts = true;
-      const labels = kbChanged.slice(0, 8).map(([status, path]) => `${path.replace(/\.md$/, '')}${status === 'A' ? ' (new)' : status === 'D' ? ' (deleted)' : ''}`);
+      const labels = kbChanged.slice(0, 8).map(([status, path]) => `${printed(path.replace(/\.md$/, ''))}${status === 'A' ? ' (new)' : status === 'D' ? ' (deleted)' : ''}`);
       lines.push(`KB pages changed: ${labels.join(', ')}${kbChanged.length > 8 ? ` and ${kbChanged.length - 8} more` : ''}. Read the ones that touch your work.`);
     }
     const protocol = entries.map(([, path]) => path).filter((path) => path === 'AGENTS.md' || path === 'docs/CONTRACT.md');
@@ -990,7 +990,11 @@ export function syncReport(options = {}) {
   if (me) {
     try {
       const clone = projectClone();
-      if (clone) lines.push(...pulseAdvice(clone, me, b, { now, withPr: false }).filter((line) => !/^(Local|Pushed|PR #)/.test(line)));
+      if (clone) {
+        const seen = { overlaps: 0 };
+        lines.push(...pulseAdvice(clone, me, b, { now, withPr: false, seen }).filter((line) => !/^(Local|Pushed|PR #)/.test(line)));
+        if (seen.overlaps) posts = true;
+      }
     } catch {
       // advice is a convenience; never fail a sync over it
     }
@@ -1065,13 +1069,16 @@ function fetchProjectThrottled(clone, now) {
 
 /**
  * The few lines that matter to `me` in this clone: overlaps, pull advice, PR advice.
- * @param {string} clone @param {string} me @param {any} b folded board @param {{ now?: number, gathered?: any, withPr?: boolean }} [options]
+ * @param {string} clone @param {string} me @param {any} b folded board @param {{ now?: number, gathered?: any, withPr?: boolean, seen?: { overlaps: number } }} [options]
  */
 function pulseAdvice(clone, me, b, options = {}) {
   const now = options.now ?? Date.now();
   if (!options.gathered) fetchProjectThrottled(clone, now);
   const gathered = options.gathered ?? gatherPulse(clone);
-  const lines = overlapLines(b, me, gathered.repo, gathered.files, { now, hub: HUB });
+  const overlaps = overlapLines(b, me, gathered.repo, gathered.files, { now, hub: HUB });
+  // An overlap line holds a teammate's name, files and branch, taken from their pulse.
+  if (options.seen) options.seen.overlaps = overlaps.length;
+  const lines = [...overlaps];
   const pull = pullAdvice(gathered);
   if (pull) lines.push(pull);
   if (options.withPr !== false) {

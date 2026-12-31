@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { foldEvents } from '../../lib/hub/fold.mjs';
 import { loadBoard } from '../../lib/hub/load.mjs';
 import { pullAdvice, prAdvice, laneOfFile, laneForBranch } from '../../scripts/team-git.mjs';
@@ -182,6 +182,19 @@ test('pulse writes state, warns about overlaps, throttles, and gives pull and PR
   assert.match(sync.stdout, /grace is editing app\/\(main\)\/page\.tsx/);
   assert.match(sync.stdout, /Rebase now: main changed 1 of your files/);
   assert.doesNotMatch(sync.stdout, /\((test)\)|Most recent on the hub/);
+
+  // The overlap line holds a teammate's name, files and branch, so the sync report counts it as a post
+  // (the prompt hook then says it is not the person's words), even when no other post is new.
+  const env = { ...process.env, ...gitEnv, HUB_ME: 'ada', HUB_AGENT: 'test' };
+  delete env.HUB_DIR;
+  delete env.HUB_VIA;
+  const script = `const { syncReport } = await import(${JSON.stringify(pathToFileURL(join(hubClone, 'scripts', 'hub.mjs')).href)}); console.log(JSON.stringify(syncReport()));`;
+  const ran = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ada, env, encoding: 'utf8' });
+  assert.equal(ran.status, 0, ran.stderr);
+  const report = JSON.parse(ran.stdout);
+  assert.doesNotMatch(report.text, /New on the hub|Questions for|Calls on record/);
+  assert.match(report.text, /grace is editing/);
+  assert.equal(report.posts, true);
 });
 
 test('pulse refuses to run in the hub itself; --auto stays silent and exits 0', () => {
