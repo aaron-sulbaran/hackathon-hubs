@@ -14,7 +14,7 @@
 //
 // Re-running is safe: it replaces its own entries and keeps every other setting and hook.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,26 +116,35 @@ export function installHooks(argv) {
     }
   }
 
+  /** @param {any} hook */
+  const isOurHook = (hook) => HOOK_SCRIPTS.some((script) => String(hook.command ?? '').includes(`scripts/hooks/${script}`));
   /** @param {any[]} groups */
   const withoutOurs = (groups) =>
-    (Array.isArray(groups) ? groups : []).filter(
-      (group) => !(group.hooks ?? []).some((hook) => HOOK_SCRIPTS.some((script) => String(hook.command ?? '').includes(`scripts/hooks/${script}`))),
-    );
+    (Array.isArray(groups) ? groups : []).flatMap((group) => {
+      const groupHooks = group.hooks ?? [];
+      const theirHooks = groupHooks.filter((hook) => !isOurHook(hook));
+      if (theirHooks.length === groupHooks.length) return [group];
+      return theirHooks.length ? [{ ...group, hooks: theirHooks }] : [];
+    });
 
   const hooks = settings.hooks ?? {};
-  for (const eventName of ['SessionStart', 'UserPromptSubmit', 'Stop']) hooks[eventName] = withoutOurs(hooks[eventName]);
+  const hubEvents = ['SessionStart', 'UserPromptSubmit', 'Stop'];
+  for (const eventName of hubEvents) hooks[eventName] = withoutOurs(hooks[eventName]);
   if (!uninstall) {
     hooks.SessionStart.push({ matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: commandFor('session-start.mjs'), timeout: 45 }] });
     hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: commandFor('prompt-sync.mjs'), timeout: 25 }] });
     hooks.Stop.push({ hooks: [{ type: 'command', command: commandFor('stop-check.mjs'), timeout: 20 }] });
   }
-  for (const eventName of Object.keys(hooks)) if (Array.isArray(hooks[eventName]) && hooks[eventName].length === 0) delete hooks[eventName];
+  for (const eventName of hubEvents) if (hooks[eventName].length === 0) delete hooks[eventName];
   settings.hooks = hooks;
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
 
   mkdirSync(dirname(settingsPath), { recursive: true });
   const temp = `${settingsPath}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n');
+  const existingMode = existsSync(settingsPath) ? statSync(settingsPath).mode & 0o777 : null;
+  writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n', { mode: existingMode ?? 0o666 });
+  // The mode given at creation is narrowed by the umask, so set the existing one exactly.
+  if (existingMode !== null) chmodSync(temp, existingMode);
   renameSync(temp, settingsPath);
 
   if (!isHub) {
