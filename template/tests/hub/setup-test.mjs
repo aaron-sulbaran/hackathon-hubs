@@ -553,6 +553,11 @@ test("a full run sets up the hub, checks the board, and a second run changes not
   assert.match(prompt, /git clone https:\/\/github\.com\/ada-gh\/sample-hackathon-hub\.git ~\/sample-hackathon\/hub/);
   assert.ok(!prompt.includes("{{"));
 
+  // Each teammate also gets their own lines; the owner, who is running setup, gets none.
+  assert.ok(first.stdout.includes("Or send each teammate their own message:\n```text\nFor Grace Example (@grace-gh):\n1. Accept the invite to ada-gh/sample-hackathon-hub:"), first.stdout);
+  assert.ok(first.stdout.includes("For Linus Example (@linus-gh):"));
+  assert.ok(!first.stdout.includes("For Ada Example"));
+
   const events = readdirSync(join(box.hubDir, "events", "2027-01-16")).map((file) => JSON.parse(readFileSync(join(box.hubDir, "events", "2027-01-16", file), "utf8")));
   assert.deepEqual(events.map((event) => event.data.owner).sort(), ["ada", "grace", "linus"]);
   assert.ok(events.every((event) => event.data.area === "onboarding" && event.by === "ada"));
@@ -1039,6 +1044,14 @@ test("by hand, the invite list leaves out the owner", async () => {
   const result = await runSetup(box, ["--yes", "--timezone", "UTC", "--name", "Winter Build", ...PEOPLE, "--repo", "ada-gh/winter-build-hub"]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /Invite by hand at https:\/\/github\.com\/ada-gh\/winter-build-hub\/settings\/access with write access: grace-gh, linus-gh\n/);
+  assert.ok(result.stdout.includes("Or send each teammate their own message:"));
+
+  // A team of one has nobody to message, so that heading is not printed either.
+  const solo = makeSandbox({ fakes: false, withHubCli: false });
+  writeFileSync(solo.env.GIT_CONFIG_GLOBAL, `[url "${solo.bare}"]\n\tinsteadOf = https://github.com/ada-gh/solo-build-hub.git\n`);
+  const alone = await runSetup(solo, ["--yes", "--timezone", "UTC", "--name", "Solo Build", ...PEOPLE.slice(0, 2), "--repo", "ada-gh/solo-build-hub"]);
+  assert.equal(alone.code, 0, alone.stderr);
+  assert.ok(!alone.stdout.includes("Or send each teammate"), alone.stdout);
 });
 
 test("a bad flag stops setup before anything is written", async () => {

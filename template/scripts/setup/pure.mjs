@@ -447,6 +447,40 @@ export function buildPlan(facts) {
   return plan.map((step) => (["preflight", "board"].includes(step.key) ? step : { ...step, status: "skip", detail: "--deploy on a finished hub only redeploys the board" }));
 }
 
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export function teammateLines({ repo, branch, eventName, people, ownerId } = {}) {
+  if (typeof repo !== "string" || !REPO_PATTERN.test(repo)) return [];
+  const promptUrl = `https://github.com/${repo}/blob/${branch}/docs/agent-prompt.md`;
+  const list = Array.isArray(people) ? people : [];
+  const blocks = [];
+  for (const person of list) {
+    if (!person || person.id === ownerId) continue;
+    const github = typeof person.github === "string" ? person.github.trim().replace(/^@/, "") : "";
+    const name = person.name;
+    const id = person.id;
+    let text;
+    if (github) {
+      text = [
+        `For ${name} (@${github}):`,
+        `1. Accept the invite to ${repo}: https://github.com/${repo}/invitations`,
+        `2. Paste this into your coding agent: Set me up on the ${eventName} hub as ${id}. Follow ${promptUrl}`,
+        "   On Windows without a POSIX shell, your agent runs node scripts/hub.mjs wherever the prompt says ./hub.",
+        "3. Open the board with the unlock link the owner sends you privately, then tap your name.",
+      ].join("\n");
+    } else {
+      text = [
+        `For ${name} (no GitHub username yet, add it to team.json and run ./hub setup again):`,
+        `1. Paste this into your coding agent: Set me up on the ${eventName} hub as ${id}. Follow ${promptUrl}`,
+        "   On Windows without a POSIX shell, your agent runs node scripts/hub.mjs wherever the prompt says ./hub.",
+        "2. Open the board with the unlock link the owner sends you privately, then tap your name.",
+      ].join("\n");
+    }
+    blocks.push({ id, name, github, text });
+  }
+  return blocks;
+}
+
 export function renderPlan(plan) {
   const width = Math.max(...plan.map((step) => step.title.length));
   return plan
