@@ -388,6 +388,17 @@ describe("two people with the same first name", () => {
     const same = [{ id: "ada", name: "Ada Byron" }, { id: "grace", name: "Ada Byron" }];
     expect(same.map((person) => nameToPick(person, same))).toEqual(["Ada Byron, ada", "Ada Byron, grace"]);
   });
+
+  it("are the same name whatever the capitals and however many spaces stand between the words", () => {
+    // The page shows one space where a name has two, so two such names would look alike.
+    const whole = [{ id: "ada", name: "Ada Byron" }, { id: "grace", name: "ada  byron" }];
+    expect(whole.map((person) => nameToPick(person, whole))).toEqual(["Ada Byron, ada", "ada  byron, grace"]);
+    const first = [{ id: "ada", name: "Ada Byron" }, { id: "grace", name: "ADA King" }, { id: "linus", name: "Linus" }];
+    expect(first.map((person) => nameToPick(person, first))).toEqual(["Ada Byron", "ADA King", "Linus"]);
+    // A space typed before the name is not a first name of its own, and a tab separates words like a space.
+    const spaced = [{ id: "ada", name: " Ada Byron" }, { id: "linus", name: "Linus\tTorvalds" }];
+    expect(spaced.map((person) => nameToPick(person, spaced))).toEqual(["Ada", "Linus"]);
+  });
 });
 
 describe("the hub cannot be read", () => {
