@@ -18,6 +18,8 @@ import { Top } from "./Top";
 const COPIED_FOR_SECONDS = 24 * 60 * 60;
 /** How long the key that copies again says so. */
 const SAYS_SO_FOR_MS = 2000;
+/** How long a copy waits for a fresh render's time. A later one is no longer the time of the copy. */
+const FRESH_TIME_WITHIN_MS = 30_000;
 /** The widest screen on which the scene sits in the gap between the title and the words. */
 const PHONE = "(max-width: 760px)";
 
@@ -128,13 +130,14 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   const [refusedLine, setRefusedLine] = useState<string | null>(null);
   // The saved value of the last copy. Until a fresh render brings a newer one, the server's words are older than that copy.
   const [lastSaved, setLastSaved] = useState<string | null>(null);
-  const [saysCopiedAgain, setSaysCopiedAgain] = useState(false);
+  const [copiedAgainLine, setCopiedAgainLine] = useState<string | null>(null);
   const words = useRef<HTMLDivElement>(null);
   const wasInTheWords = useRef(false);
   // What the page shows now, for code that waited: the person may have changed in between.
   const latest = useRef(view);
   // The line of a copy whose saved time is the last render's, until a fresh render brings the time of the copy.
   const waitsForFreshTime = useRef<string | null>(null);
+  const stopsWaiting = useRef<number | undefined>(undefined);
   const copiedByHand = useRef<number | undefined>(undefined);
 
   // This one stands before the other effects, so they and every later press find the render on the page.
@@ -146,29 +149,39 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   useLayoutEffect(() => {
     const line = waitsForFreshTime.current;
     waitsForFreshTime.current = null;
+    window.clearTimeout(stopsWaiting.current);
     const { copied, line: lineNow } = latest.current;
     if (line === null || copied === null || lineNow !== line) return;
     saveCopied(copied);
     setLastSaved(copied);
   }, [view.copied]);
 
-  useEffect(() => () => window.clearTimeout(copiedByHand.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(copiedByHand.current);
+      window.clearTimeout(stopsWaiting.current);
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!saysCopiedAgain) return;
-    const timer = window.setTimeout(() => setSaysCopiedAgain(false), SAYS_SO_FOR_MS);
+    if (copiedAgainLine === null) return;
+    const timer = window.setTimeout(() => setCopiedAgainLine(null), SAYS_SO_FOR_MS);
     return () => window.clearTimeout(timer);
-  }, [saysCopiedAgain]);
+  }, [copiedAgainLine]);
 
   // The agent's post takes the box and its keys off the page. A focus that was on one of them would be lost, so it goes to the title.
   useLayoutEffect(() => {
-    if (view.step === "connected" && wasInTheWords.current && document.activeElement === document.body) title.current?.focus();
+    // On the way to waiting the focus moves from key to key inside the words, and is still there when the post arrives.
+    if (view.step !== "connected") return;
+    if (wasInTheWords.current && document.activeElement === document.body) title.current?.focus();
     wasInTheWords.current = false;
   }, [view.step]);
 
   const { start, waiting, connected } = view;
   const wasCopied = view.line !== null && copiedLine === view.line;
   const wasRefused = view.line !== null && refusedLine === view.line;
+  const saysCopiedAgain = view.line !== null && copiedAgainLine === view.line;
   const justSaved = view.copied !== null && lastSaved === view.copied;
 
   const shownStep = (): ConnectStep => {
@@ -183,6 +196,10 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
     if (copied !== null) {
       saveCopied(copied);
       waitsForFreshTime.current = copiedNow;
+      window.clearTimeout(stopsWaiting.current);
+      stopsWaiting.current = window.setTimeout(() => {
+        waitsForFreshTime.current = null;
+      }, FRESH_TIME_WITHIN_MS);
     }
     flushSync(() => {
       setRefusedLine(null);
@@ -220,7 +237,8 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   };
 
   const copyAgain = async () => {
-    if (await copyTheLine()) setSaysCopiedAgain(true);
+    // The line this press copied: copyTheLine takes it from the same render.
+    if (await copyTheLine()) setCopiedAgainLine(view.line);
   };
 
   return (
