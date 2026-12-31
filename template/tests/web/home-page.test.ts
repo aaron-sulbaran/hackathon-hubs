@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { foldEvents } from "@/lib/hub/fold.mjs";
 import design from "../fixtures/home-design.json";
+import { homeMoment, MOMENTS } from "../fixtures/home-states.mjs";
 import { exists, read, rulesOf, sourceFiles, tidy, type Rule } from "./read-source";
 
 // The home page itself: what can be pinned without a browser. Its data is tested in
 // home.test.ts. Left to the look at 390 and 1440 px: the layout, the strip beside the
-// list, every state with 3D off, with reduced motion and with JavaScript off.
+// list, every state with 3D off, with reduced motion and with JavaScript off, and where
+// the focus goes after a key is pressed.
 
 const PAGE = "app/(hub)/page.tsx";
 const STYLES = "app/(hub)/home.css";
@@ -59,6 +62,21 @@ describe("the home page's styles", () => {
     expect(pageSource()).not.toMatch(/\.webp/);
   });
 
+  it("write an overlap as a sentence in the needs color, with only the path in the code face", () => {
+    const same = rules().filter((rule) => partsOf(rule).some((part) => part.startsWith(".hub") && /\.same$/.test(part)));
+    expect(same.map((rule) => rule.declarations.color)).toContain("var(--needs)");
+    // The sentence keeps the text face: the rule sets no face, and the line is not a .code itself.
+    expect(same.some((rule) => "font-family" in rule.declarations || "font" in rule.declarations)).toBe(false);
+    const source = pageSource();
+    expect(source).toMatch(/className=["'{][^>]*\bsame\b/);
+    expect(source).not.toMatch(/className=["'][^"'>]*\bcode\b[^"'>]*\bsame\b|className=["'][^"'>]*\bsame\b[^"'>]*\bcode\b/);
+  });
+
+  it("show a key that cannot save as one that cannot be pressed", () => {
+    const greyed = rules().filter((rule) => partsOf(rule).some((part) => part.startsWith(".hub") && part.includes(".press") && part.includes(":disabled")));
+    expect(greyed.length).toBeGreaterThan(0);
+  });
+
   it("quiet the older pages' landing mark, which would flash on a tab press here", () => {
     const target = rules().filter((rule) => partsOf(rule).some((part) => part.startsWith(".hub") && part.endsWith(":target")));
     expect(target.map((rule) => rule.declarations.animation)).toContain("none");
@@ -71,7 +89,7 @@ describe("the home page's markup", () => {
     const page = read(PAGE);
     expect(page).not.toMatch(/^\s*["']use client["']/m);
     expect(page).toMatch(/from\s+["']@\/lib\/web\/home["']/);
-    for (const name of ["homeClock", "homeNeeds", "homePeople", "homePosts"]) expect(page).toContain(name);
+    for (const name of ["homeClock", "homeNeeds", "homePeople", "homePosts", "homeSchedule", "homeHandbook", "headerLine"]) expect(page).toContain(name);
     expect(page).toMatch(/import\s+["']\.\/home\.css["']/);
     expect(partFiles().length).toBeGreaterThan(0);
   });
@@ -117,6 +135,49 @@ describe("the home page's markup", () => {
     for (const tab of ["Work", "Posts"]) expect(source).toMatch(new RegExp(`["'>]\\s*${tab}\\s*["'<]`));
   });
 
+  it("takes what a key posts, and the line that stays after it, from the page's data", () => {
+    const source = pageSource();
+    for (const name of ["pressed", "takeBackPost", "agentNotePost", "replyPost"]) expect(source).toMatch(new RegExp(`\\b${name}\\(`));
+    // One line under the heading "Needs you" says what the press did, and stays.
+    expect(source).toMatch(/<p[^>]*className=["'{][^>]*\bsaid\b/);
+    expect(source).toMatch(/role=["']status["']/);
+    // Its words, and a post's title, are the data's. Typed again here they would drift.
+    for (const words of ["Marked as done.", "Unblocked. What it was waiting for", "Sent to the team.", "Marked as submitted at", "s agent: ", "Accepted: ", "Rejected: "]) expect(source).not.toContain(words);
+    for (const words of ["Note for", "Reply to"]) expect(source).toContain(words);
+  });
+
+  it("never offers a key that cannot save: the keys are off, and one quiet line says why", () => {
+    const source = pageSource();
+    expect(source).toContain("CANNOT_SAVE");
+    expect(source).toContain("writesOff");
+    expect(source).toMatch(/\bdisabled\b/);
+    expect(source).not.toContain("can\u2019t save");
+    // Handing the post to an agent instead is a later step of the plan.
+    expect(source).not.toContain("Copy for my agent");
+  });
+
+  it("asks who you are in place, in the header\u2019s second line", () => {
+    const source = pageSource();
+    expect(source).toContain("headerLine");
+    // The person chosen has "you" at the end of their row.
+    expect(source).toMatch(/["'>]\s*you\s*["'<]/);
+  });
+
+  it("says what is wrong in the design\u2019s words, with the reason under it", () => {
+    const source = pageSource();
+    for (const name of ["CANNOT_READ", "CONFIG_MISTAKE", "configError"]) expect(source).toContain(name);
+    for (const old of ["has a problem", "Showing it as of", "can\u2019t be read"]) expect(source).not.toContain(old);
+  });
+
+  it("shows the schedule and the handbook the data hands it, and leads to the whole schedule", () => {
+    const source = pageSource();
+    expect(source).toContain("WHOLE_SCHEDULE");
+    expect(source).not.toContain("Whole schedule");
+    for (const words of ["No schedule yet", "Nothing left on the schedule", "Not filled in yet"]) expect(source).not.toContain(words);
+    // What a person's row and a post open to: every file, the tool, what the post was about.
+    for (const field of ["files", "tool", "about"]) expect(source).toMatch(new RegExp(`\\b${field}\\b`));
+  });
+
   it("leaves the older pages their header and tabs, and gives this one its own", () => {
     const layout = read("app/(hub)/layout.tsx");
     expect(layout).toContain("Header");
@@ -135,5 +196,25 @@ describe("the home page's markup", () => {
     const hub = read("lib/web/hub.ts");
     expect(hub).toContain("nowFrom");
     expect(hub).not.toMatch(/const now = Date\.now\(\);/);
+  });
+});
+
+describe("the sample moments", () => {
+  it("have one that fills the page: six people, long words, a path of 60 characters, four rows that need Ada", () => {
+    expect(MOMENTS).toEqual(["empty", "connecting", "blocked", "last-hours", "submitted", "closed", "full"]);
+    const moment = homeMoment("full");
+    expect(moment.who).toBe("ada");
+    expect(moment.team.people).toHaveLength(6);
+    expect(Math.max(...moment.team.people.map((person: { name: string }) => person.name.split(" ")[0]?.length ?? 0))).toBeGreaterThanOrEqual(11);
+    const pulses = moment.events.filter((event: { type: string }) => event.type === "pulse");
+    expect(pulses).toHaveLength(6);
+    expect(Math.max(...pulses.flatMap((event: { data: { files: string[] } }) => event.data.files.map((file) => file.length)))).toBe(60);
+    const board = foldEvents(moment.events, moment.team, { now: moment.nowMs });
+    const blocked = board.items.filter((item: { lane: string; owner: string }) => item.lane === "needs_human" && item.owner !== "ada");
+    const questions = board.questions.filter((question: { status: string }) => question.status !== "settled");
+    const decisions = board.decisions.filter((decision: { status: string }) => decision.status === "proposed");
+    expect([blocked.length, questions.length, decisions.length]).toEqual([2, 1, 1]);
+    expect(Math.max(...board.items.map((item: { title: string }) => item.title.length))).toBeGreaterThan(80);
+    for (const name of MOMENTS.slice(0, 6)) expect(homeMoment(name).team.people).toHaveLength(3);
   });
 });
