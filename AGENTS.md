@@ -70,19 +70,19 @@ None that differ from the obvious yet.
 
 ## Gotchas
 
-- `.private/` is gitignored and local to the maintainer.
-- `scripts/scrub-check.mjs` is the scrub check (`--tracked`, or `--pre-push` from `.githooks/pre-push`). Private terms: `$SCRUB_TERMS`, else `.private/scrub-terms.txt` in the main worktree; `!` lines are allowed. CI runs the built-in checks only; a `scrub-check: allow` line skips them, and tests build key-shaped strings from parts. Pre-push checks emails (noreply only), ref names and every commit against each parent; Exit 2: it cannot vouch (`git fetch` first).
+- `.private/` is gitignored, the maintainer's own.
+- `scripts/scrub-check.mjs` is the scrub check (`--tracked`; `--pre-push` from the hook). Private terms: `$SCRUB_TERMS`, else `.private/scrub-terms.txt` in the main worktree; `!` lines are allowed. CI runs the built-in checks only; a `scrub-check: allow` line skips them, and tests build key-shaped strings from parts. Pre-push checks emails (noreply only), ref names and every commit against each parent; Exit 2: it cannot vouch (`git fetch` first).
 - The global git email may not be noreply. In a fresh clone, run `git config user.email <login>@users.noreply.github.com` (the login-only form; the private terms block the numeric-id form) and `git config core.hooksPath .githooks` before the first commit. Linked worktrees share both.
-- `packages/create-hackathon-hub/template/` is a copy of `template/` made at pack time, gitignored. Never edit it. Packing needs a git checkout: it bundles tracked `template/` files plus the root LICENSE.
+- `packages/create-hackathon-hub/template/` is a pack-time copy of `template/`, gitignored: never edit it. Packing needs a git checkout (tracked `template/` files plus the root LICENSE).
 - A stale `template/.next` after routes move breaks `pnpm typecheck` (missing modules): delete it and rerun.
-- Every board page that shows team data lives under `template/app/(hub)/`, whose layout checks the unlock cookie; a route handler that serves team data calls `requestAllowed` from `lib/web/gate.ts`.
-- The shipped Claude Code hooks and `pulse --auto` act only in a real hub (`hub.repo` set, its own git repo, origin matches); here they do nothing. Run by hand in `template/` here, the tool refuses to sync or post: a hub is its own repo.
+- Board pages with team data live under `template/app/(hub)/`; its layout checks the unlock cookie, which does not stop a page from rendering, so a new page awaits `sessionAllows` before `getHub()` (as `/connect` does). A route handler calls `requestAllowed` (`lib/web/gate.ts`).
+- The shipped Claude Code hooks and `pulse --auto` act only in a real hub (`hub.repo` set, its own git repo, origin matches); here they do nothing, and by hand in `template/` the tool refuses to sync or post: a hub is its own repo.
 - Pull requests land by fast-forward from a local clone (`git switch main`, `git merge --ff-only <branch>`, `git push origin main` through the hook); GitHub shows them merged. Never the merge button: it picks the commit email.
 - Worktree agents are cut from `origin/main`, not local main: push main before dispatching one.
 - A builder's green is not yours: its sandbox has no listening sockets or pseudo-terminal, and CI is Linux. Run the tool tests on a Mac (its temp folder is a link) before landing.
 - Never run `./hub setup` or the scaffolder here without `--dry-run`, or `--skip-github --skip-vercel --skip-tokens`: with `gh` and `vercel` logged in, a plain run creates a real repo and a real deploy.
 - Setup is proven for real for one person only. Unproven: invites to others, `--tokens`, git without a GitHub credential helper.
-- Setup prints the unlock link only on a terminal without `--yes`; otherwise it writes it to the gitignored 0600 `.hub-owner.local` and prints that path. `--print-link` forces printing (tests use it).
+- Setup prints the unlock link only on a terminal without `--yes`; otherwise it writes it to the gitignored 0600 `.hub-owner.local` and prints that path. `--print-link` forces printing.
 - The board reads `hub.basePath`, `event.timezone` and the repo fallback at build time (`template/next.config.ts`): changing them needs a redeploy. Names and dates are read at run time.
 - `template/docs/agent-prompt.md` is generated from `docs/agent-prompt.template.md` by setup. Edit the template; a test fails if the committed render drifts from the config.
 - `next dev` rewrites its own block in `template/AGENTS.md` (the `nextjs-agent-rules` markers). Leave it; its em dashes are Next's.
@@ -90,20 +90,19 @@ None that differ from the obvious yet.
 ## Run and deploy
 
 - Template checks, from `template/`: `pnpm install`, `pnpm typecheck`, `pnpm test:all`, `pnpm build`
-- Tool tests alone: `node --test template/tests/hub/*-test.mjs` (use the glob; a bare folder fails on Node 24)
+- Tool tests alone: `node --test template/tests/hub/*-test.mjs` (the glob; a bare folder fails on Node 24)
 - Scaffolder tests: `node --test "packages/create-hackathon-hub/test/*.test.mjs"`
 - Scrub check: `node --test scripts/scrub-check.test.mjs`, then `node scripts/scrub-check.mjs --tracked`
-- Checks need Node 22.12 or later (the web test runner); the hub tool itself targets Node 20.9
-- A populated board to look at, from `template/`: `HUB_LOCAL_DIR=tests/fixtures/demo-hub pnpm dev`
-- The whole flow: `node packages/create-hackathon-hub/index.mjs <scratch folder> --no-setup`, then `./hub setup` there with the skip flags
-- Board variables: `HUB_KEY`, `HUB_REPO`, `HUB_READ_TOKEN`, `HUB_WRITE_TOKEN` (one token set as both is the default), `HUB_LOCAL_DIR`
+- Checks need Node 22.12+ (the web test runner); the hub tool targets Node 20.9
+- A populated board, from `template/`: `HUB_LOCAL_DIR=tests/fixtures/demo-hub pnpm dev`; one moment: `node tests/fixtures/home-states.mjs blocked --dev`
+- The whole flow: `node packages/create-hackathon-hub/index.mjs <scratch> --no-setup`, then `./hub setup` there with the skip flags
+- Board variables: `HUB_KEY`, `HUB_REPO`, `HUB_READ_TOKEN`, `HUB_WRITE_TOKEN` (one token as both by default), `HUB_LOCAL_DIR`
 
 ## Map
 
 - `template/` the hub: `app/` and `components/` the board, `lib/web/` its server code, `lib/hub/` schema, fold, and config shared with the tool, `scripts/hub.mjs` the tool, `scripts/setup.mjs` setup, `kb/` starter pages, `docs/` what a team reads, `tests/fixtures/demo-hub/` the sample hub the tests seed from
 - `packages/create-hackathon-hub/` the scaffolder behind `pnpm create hackathon-hub`
-- `scripts/` repo tooling: the scrub check; `.githooks/` its pre-push hook
-- `docs/` playbook, how it works, `proposals/`; `evals/results/` eval runs written down
-- `.github/` CI and issue forms
+- `scripts/` the scrub check; `.githooks/` its pre-push hook; `.github/` CI
+- `docs/` playbook, how it works, `proposals/`; `evals/results/` eval runs
 
-Last verified: 2026-12-31 at 000a259
+Last verified: 2026-12-31 at 7518106
