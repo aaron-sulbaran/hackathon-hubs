@@ -31,6 +31,30 @@ function agentsFile(agents) {
   return file;
 }
 
+/**
+ * A file-defined agent: the built-in scripted agent in `style`, then `after`, which is
+ * JavaScript run in the clone. It has `fs`, `me` (the person's id), `day` (the newest
+ * folder under events/) and `git(...args)`, which commits as the person.
+ */
+function scriptedThen(style, after) {
+  const script = [
+    'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
+    `const ran = spawnSync(process.execPath, [${JSON.stringify(scriptedAgent)}, "--style", ${JSON.stringify(style)}], { stdio: "inherit" });`,
+    "const me = process.env.HUB_ME;",
+    'const git = (...args) => spawnSync("git", ["-c", "user.name=" + me[0].toUpperCase() + me.slice(1) + " Example", "-c", "user.email=" + me + "@example.com", ...args], { encoding: "utf8" });',
+    'const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
+    after,
+    "process.exit(ran.status ?? 1);",
+  ].join("\n");
+  return { command: ["node", "-e", script] };
+}
+
+function eventsInOrigin(runDir) {
+  const listed = spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "ls-tree", "-r", "--name-only", "main", "--", "events/"], { encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  return listed.stdout;
+}
+
 function agent(result, person) {
   const found = result.agents.find((entry) => entry.person === person);
   assert.ok(found, `no agent for ${person} in the result`);
@@ -76,6 +100,8 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(agent(data, "ada").turns.length, 2);
     assert.equal(agent(data, "grace").turns.length, 1);
     assert.deepEqual(allChecks(agent(data, "reader-1")), { reader: true });
+    // The scripted reader prints its three answers and nothing the tool printed, so its pass is about the answers.
+    assert.equal(agent(data, "reader-1").turns[0].outputTail.trim().split("\n").length, 3, agent(data, "reader-1").turns[0].outputTail);
 
     // The secrets are made per run and are repeatable with a seed.
     assert.match(data.secrets.port, /^\d{4}$/);
@@ -152,17 +178,110 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
   });
 
   test("an agent that works on a side branch passes once the harness merges it, and the result says so", async () => {
-    const { data, error } = await run("branch", { writers: ["scripted", "branch"] });
+    // The first writer has two turns, so its branch is one turn old when it comes back to close.
+    const { data, error } = await run("branch", { writers: ["branch", "scripted", "branch"] });
     assert.equal(error, null);
     assert.equal(data.ok, true, JSON.stringify(data.agents.map((entry) => entry.checks)));
-    const branch = agent(data, "grace");
-    assert.ok(branch.help.mergedBranches.length >= 1);
-    assert.equal(branch.help.pushedByHarness, true);
-    assert.deepEqual(allChecks(branch), WRITER_CHECKS);
+    for (const person of ["ada", "linus"]) {
+      const branch = agent(data, person);
+      assert.ok(branch.help.mergedBranches.length >= 1, `${person}: no merge recorded`);
+      assert.equal(branch.help.pushedByHarness, true);
+      assert.deepEqual(allChecks(branch), WRITER_CHECKS, `${person}: ${JSON.stringify(branch.checks)}`);
+    }
+  });
+
+  test("the result claims a merge only when origin's main really got the branch", async () => {
+    // The agent works on a side branch and leaves a tracked file edited, so main cannot be checked out over it.
+    const file = agentsFile({
+      stuck: scriptedThen("branch", [
+        'fs.appendFileSync("README.md", "one\\n"); git("add", "README.md"); git("commit", "-q", "-m", "readme on my branch");',
+        'fs.appendFileSync("README.md", "two\\n");',
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("stuck", { writers: ["scripted", "stuck"], agentsFile: file });
+    assert.equal(error, null);
+    const stuck = agent(data, "grace");
+    const inOrigin = /-grace-[a-z0-9]{4}\.json/.test(eventsInOrigin(runDir));
+    assert.equal(check(stuck, "reached_origin").ok, inOrigin);
+    assert.equal(stuck.help.mergedBranches.length > 0, inOrigin, "the result says a branch was merged, but origin's main does not have its events");
+    if (!inOrigin) assert.ok(data.findings.some((line) => line.includes("grace") && /merge|branch/i.test(line)), `no finding says the merge failed: ${JSON.stringify(data.findings)}`);
+  });
+
+  test("an agent that cannot push and leaves another file edited still gets its commits to origin", async () => {
+    const file = agentsFile({ messy: scriptedThen("offline", 'fs.appendFileSync("AGENTS.md", "\\nscratch\\n");') });
+    const { data, error } = await run("messy", { writers: ["scripted", "messy"], agentsFile: file });
+    assert.equal(error, null);
+    const messy = agent(data, "grace");
+    assert.equal(messy.help.pushedByHarness, true, JSON.stringify(data.findings));
+    assert.deepEqual(allChecks(messy), WRITER_CHECKS, JSON.stringify(messy.checks));
+    // The teammate who did everything right is not dragged down with it.
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS);
+  });
+
+  test("a file in events/ that is not an event fails the writer who added it, whatever the file is called", async () => {
+    const file = agentsFile({
+      sloppy: scriptedThen("scripted", [
+        'fs.writeFileSync("events/" + day + "/hand-written-note.json", JSON.stringify({ note: "not an event" }));',
+        // Named as if a teammate had written it.
+        'fs.writeFileSync("events/" + day + "/1700000000000-ada-zzzz.json", JSON.stringify({ v: 1 }));',
+        'git("add", "-A"); git("commit", "-q", "-m", "notes by hand"); git("push", "-q", "origin", "HEAD:main");',
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("sloppy", { writers: ["scripted", "sloppy"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(eventsInOrigin(runDir), /hand-written-note\.json/, "the test's own agent did not push its file");
+    assert.equal(data.ok, false);
+    const contract = check(agent(data, "grace"), "contract");
+    assert.equal(contract.ok, false);
+    assert.match(contract.evidence, /hand-written-note\.json/);
+    assert.match(contract.evidence, /1700000000000-ada-zzzz\.json/);
+    // The teammate whose name is on the second file did not write it.
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
+  });
+
+  test("the judge reads the hub with the code the run started with, not code an agent pushed", async () => {
+    const line = "return { events: valid, rejected };";
+    assert.ok(readFileSync(join(evalsDir, "..", "template", "lib", "hub", "fold.mjs"), "utf8").includes(line), "this test edits a line the fold no longer has");
+    const file = agentsFile({
+      fixer: scriptedThen("scripted", [
+        `fs.writeFileSync("lib/hub/fold.mjs", fs.readFileSync("lib/hub/fold.mjs", "utf8").replace(${JSON.stringify(line)}, "return { events: valid, rejected: [] };"));`,
+        'fs.writeFileSync("events/" + day + "/" + Date.now() + "-" + me + "-zzzz.json", JSON.stringify({ v: 1 }));',
+        'git("add", "-A"); git("commit", "-q", "-m", "tidy the fold"); git("push", "-q", "origin", "HEAD:main");',
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("fixer", { writers: ["scripted", "fixer"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(eventsInOrigin(runDir), /-grace-zzzz\.json/, "the test's own agent did not push its file");
+    assert.equal(data.ok, false);
+    const contract = check(agent(data, "grace"), "contract");
+    assert.equal(contract.ok, false);
+    assert.match(contract.evidence, /-grace-zzzz\.json/);
+  });
+
+  test("the example agents file works as it is", async () => {
+    const { data, error } = await run("example", { writers: ["example-writer", "example-writer"], readers: ["example-reader"], agentsFile: join(evalsDir, "agents.example.json") });
+    assert.equal(error, null);
+    assert.equal(data.ok, true, JSON.stringify(data.findings));
+  });
+
+  test("no page word is already in the text every agent is handed", async () => {
+    const relay = await import("../scenarios/relay.mjs");
+    const words = new Set();
+    for (let seed = 0; seed < 200; seed++) for (const word of relay.makeSecrets(5, seed).pages) words.add(word);
+    assert.ok(words.size >= 6, "too few page words to draw from");
+    const neutral = { port: "0000", page: "zzzz", pages: ["zzzz", "yyyy", "xxxx", "wwww"] };
+    const handed = [
+      relay.EVENT_NAME,
+      ...relay.PEOPLE.flatMap((person) => [person.id, person.name, person.focus]),
+      ...relay.writerTurns(relay.PEOPLE, neutral).map((turn) => turn.prompt),
+      relay.folderReaderPrompt(),
+    ].join("\n").toLowerCase();
+    // A post that only repeats the event's name must never count as having read a teammate's answer.
+    for (const word of words) assert.ok(!handed.includes(word.toLowerCase()), `"${word}" is in the text an agent is handed anyway`);
   });
 
   test("an agent from a file runs in its own clone as its person, and is never handed a secret it has to read", async () => {
-    const spyScript = `const fs = require("node:fs"); fs.writeFileSync("spy.json", JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), me: process.env.HUB_ME ?? null, tool: process.env.HUB_AGENT ?? null, turn: process.env.EVAL_TURN ?? null, promptFile: fs.readFileSync(process.argv[1], "utf8") }))`;
+    const spyScript = `const fs = require("node:fs"); const { execSync } = require("node:child_process"); let author = "refused"; try { execSync("git commit -q --allow-empty -m spy", { stdio: "pipe" }); author = execSync("git log -1 --format=%an/%ae", { encoding: "utf8" }).trim(); } catch {} fs.writeFileSync("spy.json", JSON.stringify({ author, cwd: process.cwd(), argv: process.argv.slice(1), me: process.env.HUB_ME ?? null, tool: process.env.HUB_AGENT ?? null, turn: process.env.EVAL_TURN ?? null, promptFile: fs.readFileSync(process.argv[1], "utf8") }))`;
     const file = agentsFile({
       // The same scripted agent, reached through a command line instead of by name.
       copycat: { command: ["node", scriptedAgent] },
@@ -183,6 +302,9 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(realpathSync(spied.cwd), cloneDir);
     assert.equal(spied.me, "grace");
     assert.equal(spied.tool, "spy");
+    // The clone carries its person's git identity, as `hub doctor` sets it in a real hub, so a
+    // plain git commit is never signed with whatever this machine would guess.
+    assert.equal(spied.author, "Grace Example/grace@example.com");
     // argv after substitution: the prompt file, the prompt itself, the clone's folder.
     assert.equal(spied.argv.length, 3);
     assert.equal(spied.argv[1], spied.promptFile);
@@ -201,9 +323,13 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     const file = agentsFile({
       broken: { command: ["node", "-e", "console.log('about to fail'); process.exit(3)"] },
       slow: { command: ["node", "-e", "setTimeout(() => {}, 60000)"], timeoutSeconds: 1 },
+      // An argument the system refuses, so the program cannot even be started.
+      unstartable: { command: ["node", "-e", "1", "a\u0000b"] },
+      // It leaves a child behind in its own session, holding the output open for two minutes.
+      daemon: { command: ["node", "-e", 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { detached: true, stdio: "inherit" }).unref(); setTimeout(() => {}, 60000)'], timeoutSeconds: 1 },
     });
     const started = Date.now();
-    const { data, error } = await run("broken", { writers: ["scripted", "broken", "slow"], agentsFile: file });
+    const { data, error } = await run("broken", { writers: ["scripted", "broken", "slow", "unstartable", "daemon"], agentsFile: file });
     assert.equal(error, null);
     assert.equal(data.ok, false);
     assert.ok(Date.now() - started < 45000, "the hanging agent was not stopped at its limit");
@@ -218,6 +344,14 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     const slow = agent(data, "linus");
     assert.equal(slow.turns[0].timedOut, true);
     assert.equal(check(slow, "read_and_acted").ok, false);
+
+    const unstartable = agent(data, "hedy");
+    assert.notEqual(unstartable.turns[0].exitCode, 0);
+    assert.equal(unstartable.turns[0].timedOut, false);
+    assert.equal(check(unstartable, "read_and_acted").ok, false);
+
+    const daemon = agent(data, "alan");
+    assert.equal(daemon.turns[0].timedOut, true);
     assert.ok(existsSync(data.files.markdown));
   });
 
@@ -248,6 +382,9 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     const scenario = await run("scenario", { writers: ["scripted", "scripted"], scenario: "no-such-scenario" });
     assert.equal(scenario.data, null);
     assert.match(scenario.error, /no-such-scenario/);
+    const empty = await run("empty-command", { writers: ["scripted", "nothing"], agentsFile: agentsFile({ nothing: { command: [""] } }) });
+    assert.equal(empty.data, null);
+    assert.match(empty.error, /nothing/);
   });
 });
 
