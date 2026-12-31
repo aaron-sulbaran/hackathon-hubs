@@ -1,0 +1,11 @@
+{
+  "typeface": "Saira Condensed",
+  "colors": {
+    "ground": "#C4D4FF",
+    "body": "#FFB58C",
+    "ink": "#FFF6E6",
+    "live": "#BCD0FF",
+    "base": "#8A3F52",
+    "hubGround": "#1D2A4C"
+  }
+}

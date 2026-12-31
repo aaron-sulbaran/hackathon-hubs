@@ -1,0 +1,11 @@
+{
+  "typeface": "New Rocker",
+  "colors": {
+    "ground": "#94B98F",
+    "body": "#7E2740",
+    "ink": "#F1E6C8",
+    "live": "#F8BAC8",
+    "base": "#33101A",
+    "hubGround": "#1E261B"
+  }
+}
