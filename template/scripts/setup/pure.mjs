@@ -268,13 +268,16 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
-// What stands before the host in an address read as text: everything up to the
-// "@", also when an unescaped password holds a "/", a "?" or a "#".
-const USER_PART = /^(?:[^/?#]*@|[^/]*:(?:[^?#]*|[^/]*)@(?=[^@/:?#\s]+[:/]))/;
+// In an address read as text, everything up to the last "@" that stands before
+// something shaped like a host. A password can hold any character, so nothing
+// before that "@" is kept.
+const BEFORE_THE_HOST = /^.*@(?=[^@/:?#\s]+(?:[:/]|$))/s;
 
 // An origin address safe to print: any name, password, query string or fragment in it is removed.
 export function addressWithoutCredentials(address) {
   const text = String(address ?? "").trim();
+  // A folder on this machine holds no credentials, whatever stands in its name.
+  if (/^[/.~]/.test(text)) return text;
   const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text)?.[0] ?? "";
   if (scheme) {
     try {
@@ -288,7 +291,7 @@ export function addressWithoutCredentials(address) {
       // Not a URL Node can read; stripped as text below.
     }
   }
-  return scheme + text.slice(scheme.length).replace(USER_PART, "").replace(/[?#].*$/s, "");
+  return scheme + text.slice(scheme.length).replace(BEFORE_THE_HOST, "").replace(/[?#].*$/s, "");
 }
 
 // The repo GitHub shows for an origin URL, or "" when origin is not on GitHub.
