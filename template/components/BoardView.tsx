@@ -5,6 +5,7 @@ import { useCallback, useId, useState } from "react";
 import type { WebEventInput } from "@/lib/web/event-input";
 import { formatStamp } from "@/lib/web/format";
 import { LANE_LABEL } from "@/lib/web/lanes";
+import { laneToShow, type PickedLane } from "@/lib/web/move-lane";
 import { firstName } from "@/lib/web/people";
 import { byRelevance, isLongPastDue } from "@/lib/web/relevance";
 import { LANE_ORDER, type Lane } from "@/lib/web/types";
@@ -156,7 +157,7 @@ function ItemDetail({ view, nowIso }: { view: ItemView; nowIso: string }) {
       <div className="flex flex-wrap items-center gap-2">
         {item.owner !== who && item.lane !== "done" && <ActionButton label="Claim it" tone="primary" disabled={state.status === "sending"} onAct={() => act({ type: "item.claim", ref: item.id, title: `Claimed: ${item.title}` })} />}
         {item.lane !== "done" && <ActionButton label="Mark done" disabled={state.status === "sending"} onAct={() => act({ type: "item.done", ref: item.id, title: `Done: ${item.title}` })} />}
-        <MoveLane itemId={item.id} title={item.title} current={item.lane} act={act} state={state} />
+        <MoveLane itemId={item.id} title={item.title} current={item.lane} version={`${item.id}:${view.history.at(-1)?.event.id ?? ""}`} act={act} state={state} />
         <ActReceipt state={state} />
       </div>
 
@@ -190,15 +191,10 @@ function ItemDetail({ view, nowIso }: { view: ItemView; nowIso: string }) {
   );
 }
 
-function MoveLane({ itemId, title, current, act, state }: { itemId: string; title: string; current: Lane; act: (input: Omit<WebEventInput, "by">) => Promise<boolean>; state: ActState }) {
+function MoveLane({ itemId, title, current, version, act, state }: { itemId: string; title: string; current: Lane; version: string; act: (input: Omit<WebEventInput, "by">) => Promise<boolean>; state: ActState }) {
   const fieldId = useId();
-  const [picked, setPicked] = useState<Lane | null>(null);
-  const [seenCurrent, setSeenCurrent] = useState(current);
-  if (current !== seenCurrent) {
-    setSeenCurrent(current);
-    setPicked(null);
-  }
-  const shown = picked ?? current;
+  const [picked, setPicked] = useState<PickedLane | null>(null);
+  const shown = laneToShow(picked, current, version);
   return (
     <label htmlFor={fieldId} className="inline-flex items-center gap-1.5 text-[14px] text-ink-2">
       Move to
@@ -209,7 +205,7 @@ function MoveLane({ itemId, title, current, act, state }: { itemId: string; titl
         onChange={async (event) => {
           const lane = event.target.value as Lane;
           if (lane === shown) return;
-          setPicked(lane);
+          setPicked({ lane, version });
           const ok = await act({ type: "item.update", ref: itemId, title: `Moved to ${LANE_LABEL[lane]}: ${title}`.slice(0, 140), data: { lane } });
           if (!ok) setPicked(null);
         }}
