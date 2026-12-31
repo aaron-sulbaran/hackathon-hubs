@@ -177,6 +177,7 @@ function Row({
             </span>
             <span className={!settled && answers.length > 0 ? "font-semibold text-primary" : ""}>{state}</span>
             {row.kind === "organizer" && <Chip>Organizer</Chip>}
+            {row.kind === "sponsor" && <Chip>Sponsor</Chip>}
           </span>
         </span>
         <ChevronDownIcon size={18} className={`mt-0.5 shrink-0 text-ink-2 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
