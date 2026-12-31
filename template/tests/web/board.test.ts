@@ -3,7 +3,7 @@ import { foldEvents } from "@/lib/hub/fold.mjs";
 import { makeEvent } from "@/lib/hub/schema.mjs";
 import { gateMode, keyMatches, signSession, verifySession } from "@/lib/web/auth";
 import { buildWebEvent } from "@/lib/web/event-input";
-import { needsYou, filterOf } from "@/lib/web/feed";
+import { needsYou, filterOf, verbFor } from "@/lib/web/feed";
 import { buildGraph, HUB_NODE, mapLayout, NARROW, shortLabel, WIDE } from "@/lib/web/graph";
 import { parseKbPage } from "@/lib/web/kb";
 import { createRateLimiter } from "@/lib/web/rate-limit";
@@ -129,6 +129,11 @@ describe("web event input", () => {
     const after = foldEvents([...events, mark], team) as unknown as Board;
     expect(after.submission).toEqual({ at: mark.at, by: "grace", via: "web", title: "Submitted" });
     expect((foldEvents(events, team) as unknown as Board).submission).toBeNull();
+  });
+
+  it("reads a mark and its undo in the feed in the tool's own words", () => {
+    expect(verbFor("submission.mark")).toBe("marked the project as submitted");
+    expect(verbFor("submission.clear")).toBe("took back the submitted mark");
   });
 
   it("refuses strangers, agent-only types, and missing refs", () => {
