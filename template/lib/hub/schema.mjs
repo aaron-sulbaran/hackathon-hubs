@@ -117,7 +117,9 @@ export function oneLine(value) {
 export function clip(value, max) {
   const text = String(value ?? '').replace(/\s+$/u, '');
   if (text.length <= max) return text;
-  return text.slice(0, max - 3).trimEnd() + '...';
+  // Never cut a character in half: one that takes two code units (an emoji) goes whole or not at all.
+  const kept = text.slice(0, max - 3).replace(/[\uD800-\uDBFF]$/u, '');
+  return kept.trimEnd() + '...';
 }
 
 /** @param {string} id */

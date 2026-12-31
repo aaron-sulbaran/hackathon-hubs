@@ -293,6 +293,14 @@ test('titles and text over the limits are clipped, not rejected', () => {
   assert.equal(made.error, null);
   assert.equal(made.data.title.length, TITLE_MAX);
   assert.match(made.data.id, /^\d{13}-ada-[a-z0-9]{4}$/);
+  // A character that takes two code units (an emoji) is never cut in half, wherever the cut falls.
+  const halfACharacter = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  for (let before = TITLE_MAX - 6; before <= TITLE_MAX; before += 1) {
+    const clipped = makeEvent({ by: 'ada', via: 'agent', agent: 'codex', type: 'note', title: `${'x'.repeat(before)}\u{1F600}\u{1F600} and more words after it` }).data.title;
+    assert.ok(clipped.length <= TITLE_MAX, `${before}: ${clipped.length}`);
+    assert.doesNotMatch(clipped, halfACharacter, `cut inside a character with ${before} before it`);
+    assert.ok(clipped.endsWith('...'), `${before}`);
+  }
 });
 
 test('makeEvent drops agent for non-agent via and returns errors as data', () => {
