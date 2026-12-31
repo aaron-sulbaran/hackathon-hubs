@@ -267,11 +267,13 @@ describe("needs you", () => {
       ev(ago(20), "ada", "agent", "item.block", "Results card on the map", { ref: "t-card", text: "Needs the map key.", data: { needs: "linus" } }),
       ev(ago(10), "grace", "agent", "question.ask", "Who films the backup demo?", { ref: "q-team2", data: { for: "team" } }),
       ev(ago(5), "grace", "agent", "decision.propose", "Cut the filters", { ref: "d-cutf", data: { why: "They are not running yet." } }),
+      ev(ago(4), "grace", "agent", "gate.add", "Demo runs without network", { ref: "g-demo", data: { criteria: ["Wifi off, twice"] } }),
+      ev(ago(3), "grace", "agent", "gate.propose", "Ran it twice with the wifi off.", { ref: "g-demo" }),
     ];
     const needs = homeNeeds({ ...bare(nowMs), who: "linus", board: fold(events, nowMs) });
-    expect(needs.map((need) => need.id)).toEqual(["submitted", "connect", "t-seed", "t-card", "q-mine", "q-team1", "q-team2", "d-phon", "d-cutf"]);
+    expect(needs.map((need) => need.id)).toEqual(["submitted", "connect", "t-seed", "t-card", "q-mine", "q-team1", "q-team2", "g-demo", "d-phon", "d-cutf"]);
     expect(needsShown(needs).shown.map((need) => need.kind)).toEqual(["submitted", "connect", "blocked", "blocked"]);
-    expect(needsShown(needs).more).toBe("Show all 9");
+    expect(needsShown(needs).more).toBe("Show all 10");
   });
 
   it("shows a blocked item to the person it names, or to everybody but its owner when it names nobody", () => {
@@ -376,6 +378,27 @@ describe("needs you", () => {
       expect(kinds(homeNeeds(connected(nowMs, [proposed, ev(nowMs - 5 * MIN, "ada", "web", verdict, "Decided", { ref: "d-edge" })])))).not.toContain("decision");
       expect(kinds(homeNeeds(connected(nowMs, [proposed])))).toContain("decision");
     }
+  });
+
+  it("lists a check that is marked ready with who says so and when, until a person passes or fails it", () => {
+    const nowMs = clockAt("02:14");
+    const added = ev(nowMs - 90 * MIN, "grace", "agent", "gate.add", "Demo runs without network", { ref: "g-demo", data: { criteria: ["Wifi off, twice"] } });
+    const ready = ev(nowMs - 9 * MIN, "linus", "agent", "gate.propose", "Ran it twice with the wifi off.", { agent: "cursor", ref: "g-demo" });
+    // A check nobody has marked ready waits for nobody yet.
+    expect(kinds(homeNeeds(connected(nowMs, [added])))).not.toContain("check");
+    const row = { kind: "check", id: "g-demo", sentence: "Demo runs without network is ready to check.", small: "Linus\u2019s agent says so, 2:05 AM.", field: null, keys: ["Pass", "Fail"] };
+    // Only a person may pass or fail it, so it stands there for everybody, also with nobody chosen.
+    for (const who of ["ada", "linus", "grace", null]) expect(homeNeeds(connected(nowMs, [added, ready], { who }))).toContainEqual(row);
+    // Marked ready by a person on the board: the person says so, not an agent.
+    const byHand = ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" });
+    expect(homeNeeds(connected(nowMs, [added, byHand]))).toContainEqual({ ...row, small: "Linus says so, 2:05 AM." });
+    for (const verdict of ["gate.pass", "gate.fail"]) {
+      expect(kinds(homeNeeds(connected(nowMs, [added, ready, ev(nowMs - 5 * MIN, "ada", "web", verdict, "Decided", { ref: "g-demo" })])))).not.toContain("check");
+    }
+    // Failed, then marked ready again: it waits for a person again, and the moment is the later one.
+    const failed = ev(nowMs - 5 * MIN, "ada", "web", "gate.fail", "Failed: Demo runs without network", { ref: "g-demo" });
+    const readyAgain = ev(nowMs - 2 * MIN, "grace", "agent", "gate.propose", "Fixed the cache.", { ref: "g-demo" });
+    expect(homeNeeds(connected(nowMs, [added, ready, failed, readyAgain]))).toContainEqual({ ...row, small: "Grace\u2019s agent says so, 2:12 AM." });
   });
 
   it("asks whether the project is submitted in the last two hours, and not before", () => {
@@ -743,6 +766,23 @@ describe("what a key posts, and what stays on the page after it", () => {
     const submitted = need("submitted", "submitted", "Is the project submitted?", ["Mark as submitted"]);
     expect(pressed(bare(clockAt("08:41")), submitted, "Mark as submitted")).toMatchObject({ post: { type: "submission.mark" }, said: "Marked as submitted at 8:41 AM." });
     expect(takeBackPost()).toMatchObject({ type: "submission.clear" });
+  });
+
+  it("passes and fails a check, and says whose agent reads it", () => {
+    const nowMs = clockAt("02:14");
+    const added = ev(nowMs - 90 * MIN, "grace", "agent", "gate.add", "Demo runs without network", { ref: "g-demo", data: { criteria: ["Wifi off, twice"] } });
+    const byAgent = connected(nowMs, [added, ev(nowMs - 9 * MIN, "linus", "agent", "gate.propose", "Ran it twice with the wifi off.", { ref: "g-demo" })]);
+    const byHand = connected(nowMs, [added, ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" })]);
+    const check = need("check" as HomeNeed["kind"], "g-demo", "Demo runs without network is ready to check.", ["Pass", "Fail"]);
+    expect(pressed(byAgent, check, "Pass")).toEqual({ post: { type: "gate.pass", ref: "g-demo", title: "Passed: Demo runs without network" }, said: "Passed. Linus\u2019s agent reads it before its next step." });
+    expect(pressed(byAgent, check, "Fail")).toEqual({ post: { type: "gate.fail", ref: "g-demo", title: "Failed: Demo runs without network" }, said: "Failed. Linus\u2019s agent reads it before its next step." });
+    // Marked ready by a person: no agent waits to read it.
+    expect(pressed(byHand, check, "Pass")?.said).toBe("Passed.");
+    expect(pressed(byHand, check, "Fail")?.said).toBe("Failed.");
+    for (const key of ["Pass", "Fail"]) expect(sent(pressed(byAgent, check, key)?.post).error).toBeNull();
+    // A check that is not on the board, and a key of another row, post nothing.
+    expect(pressed(connected(nowMs, []), check, "Pass")).toBeNull();
+    expect(pressed(byAgent, check, "Accept")).toBeNull();
   });
 
   it("posts nothing for a key that only leads somewhere, or for an answer with nothing in it", () => {
