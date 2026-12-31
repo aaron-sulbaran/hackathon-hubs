@@ -12,8 +12,6 @@ import type { Board, Person } from "./types";
 // (they are connected), and Copy was pressed on this device (they are waiting).
 // The line for the agent and the message for the team come from lib/hub/message.mjs,
 // the only place those words are written.
-// The types below are the final drawing's (round 2). Where a body still says
-// "round 2", it holds a placeholder so the file compiles; the words are not built yet.
 
 export type ConnectStep = "start" | "waiting" | "connected";
 
@@ -105,7 +103,15 @@ export interface ConnectView {
 }
 
 const LATE_AFTER_MS = 10 * 60_000;
+const CONNECT_TITLE = "Connect your agent.";
 const OPEN_HUB = "Open the hub";
+const COPY_KEY = "Copy the line";
+const PASTE = "Paste it into Claude Code, Cursor, Codex, or any agent that runs commands.";
+/** For the line that names nobody. */
+const PASTE_AND_ASKS = `${PASTE} It asks who you are.`;
+const LATE = "Still nothing from your agent. It may be asking you something, look there first.";
+
+const copiedSentence = (paste: string) => `Copied. ${paste}`;
 
 /** "Grace", "Grace and Linus", "Grace, Linus and Tim" */
 function listed(names: string[]): string {
@@ -124,68 +130,116 @@ function firstPostSlip(input: ConnectInput, id: string): { at: string; by: strin
 }
 
 function connectedPart(input: ConnectInput, person: Person, repo: string): NonNullable<ConnectView["connected"]> {
-  const { board, event, slug, owner } = input;
-  const part: NonNullable<ConnectView["connected"]> = { big: "", slip: firstPostSlip(input, person.id), open: OPEN_HUB, team: null };
-  const setUpBy = board.people.find((candidate) => candidate.id === owner);
-  if (!setUpBy) return part;
-  if (setUpBy.id !== person.id) return { ...part, big: `${firstName(setUpBy.name)} can see it too.` };
+  const { board, nowMs, event, slug } = input;
+  const slip = firstPostSlip(input, person.id);
+  const others = board.people.filter((candidate) => candidate.id !== person.id);
+  if (others.length === 0) return { big: null, slip, open: OPEN_HUB, team: null };
 
-  const others = board.people.filter((candidate) => candidate.id !== person.id).map((candidate) => firstName(candidate.name));
-  if (others.length === 0) return part;
+  const alreadyIn = others.filter((candidate) => personState(board, candidate.id, nowMs).state !== "none");
+  if (alreadyIn.length > 0) {
+    return { big: `${listed(alreadyIn.map((candidate) => firstName(candidate.name)))} can see it too.`, slip, open: OPEN_HUB, team: null };
+  }
+
   return {
-    ...part,
-    big: `${listed(others)} ${others.length === 1 ? "is" : "are"} next.`,
+    big: `${listed(others.map((candidate) => firstName(candidate.name)))} ${others.length === 1 ? "is" : "are"} next.`,
+    slip,
+    open: OPEN_HUB,
     team: {
       key: "Copy the message for your team",
       // For everybody, so it names nobody and carries no unlock link.
       message: message({ event, repo, slug }),
-      copied: "Copied. Paste it in your team’s chat.",
+      copied: "Copied. Paste it in your team’s chat. The board’s link is not in it, send that in private.",
       refused: "This page couldn’t reach your clipboard.",
     },
   };
 }
 
-/**
- * The connect screen for whoever is on this device. Round 2: it is to return a view in every case
- * (see ConnectKind) and never null; until the body is rebuilt it still returns null where it did.
- */
-export function connectView(input: ConnectInput): ConnectView | null {
-  const { board, nowMs, who, repo, slug, seesPosts } = input;
-  const index = board.people.findIndex((candidate) => candidate.id === who);
-  const person = board.people[index];
-  if (!person || repo === null) return null;
+/** The lines at the bottom. The person who set the hub up has no invite to accept. */
+function fineLines(repo: string, hasNoInvite: boolean): ConnectPart[][] {
+  const repoUrl = `https://github.com/${repo}`;
+  const didNotWork = hasNoInvite
+    ? [{ text: "Didn’t work? Paste the line again." }]
+    : [{ text: "Didn’t work? Accept the " }, { text: "GitHub invite", href: repoUrl }, { text: " first, then paste the line again." }];
+  const inTheCloud = [{ text: "Your agent runs in the cloud? Open " }, { text: "this page", href: `${repoUrl}/blob/main/docs/agent-prompt.md` }, { text: " and paste the whole box into it instead." }];
+  return [didNotWork, inTheCloud];
+}
+
+/** The connect screen for whoever is on this device. There is always a page to show; `kind` says which. */
+export function connectView(input: ConnectInput): ConnectView {
+  const { board, nowMs, who, repo, slug, owner, seesPosts, readable } = input;
+  // A hub that cannot be read has no team, so nobody on it is known.
+  const team = readable ? board.people : [];
+  const index = team.findIndex((candidate) => candidate.id === who);
+  const person = team[index];
+  const name = person ? firstName(person.name) : null;
+
+  const nobodysPage: ConnectView = {
+    kind: "who",
+    step: "start",
+    title: CONNECT_TITLE,
+    as: name === null ? null : `As ${name}`,
+    who: person?.id ?? null,
+    people: team.map((member) => ({ id: member.id, name: firstName(member.name), focus: member.focus || null })),
+    name,
+    cable: person ? (cableAt(index) ?? "chalk") : "chalk",
+    line: null,
+    copied: null,
+    start: null,
+    waiting: null,
+    connected: null,
+    fine: [],
+    refused: "This page couldn’t reach your clipboard. Copy the line by hand.",
+    missing: null,
+    plain: null,
+  };
+
+  if (repo === null) {
+    return {
+      ...nobodysPage,
+      kind: "norepo",
+      missing: {
+        big: "This hub doesn’t know its GitHub repo yet.",
+        how: [{ text: "Whoever set it up runs " }, { text: "./hub setup --repo {owner}/{repo}", code: true }, { text: " once. Then the line for your agent is here." }],
+      },
+    };
+  }
+
+  if (!readable) {
+    return {
+      ...nobodysPage,
+      kind: "unreadable",
+      line: agentLine({ repo, slug }),
+      start: { key: COPY_KEY, paste: PASTE_AND_ASKS, copied: copiedSentence(PASTE_AND_ASKS) },
+      fine: fineLines(repo, false),
+    };
+  }
+
+  if (!person) {
+    return { ...nobodysPage, title: "Who are you?", plain: { title: CONNECT_TITLE, line: agentLine({ repo, slug }), paste: PASTE_AND_ASKS } };
+  }
 
   const connected = personState(board, person.id, nowMs).state !== "none";
   const pressedMs = copiedAt(input.copied, person.id, nowMs);
-  const name = firstName(person.name);
+  // A board that cannot see the post cannot know that nothing came.
+  const nothingCame = seesPosts && pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS;
 
   return {
-    // Round 2: kind, as, who, people, fine, missing and plain are placeholders.
+    ...nobodysPage,
     kind: "person",
-    as: null,
-    who: null,
-    people: [],
-    fine: [],
-    missing: null,
-    plain: null,
     step: connected ? "connected" : pressedMs !== null ? "waiting" : "start",
     title: connected ? "You’re connected." : `Hi ${name}. Connect your agent.`,
-    name,
-    cable: cableAt(index) ?? "pink",
     line: agentLine({ repo, slug, id: person.id }),
     copied: copiedValue(person.id, nowMs),
-    // Round 2: `copied` is a placeholder.
-    start: { key: "Copy the line", paste: "Paste it into Claude Code, Cursor, Codex, or any agent that runs commands.", copied: "" },
+    start: { key: COPY_KEY, paste: PASTE, copied: copiedSentence(PASTE) },
     waiting: {
       big: seesPosts ? "Waiting for your agent." : "Your agent tells you when it is done.",
-      lines: ["Clones the hub", "Checks your computer", "Posts that it is here"],
-      // Round 2: `said` takes this sentence's place before the ten minutes are up; the other sentence is not built yet.
-      said: pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS ? "Still nothing from your agent. It may be asking you something, look there first." : "",
+      said: nothingCame ? LATE : copiedSentence(PASTE),
+      lines: ["Clones the hub", "Checks your computer", seesPosts ? "Posts that it is here, shown within a minute" : "Posts that it is here"],
       again: "Copy the line again",
       open: seesPosts ? null : OPEN_HUB,
     },
     connected: connected ? connectedPart(input, person, repo) : null,
-    refused: "This page couldn’t reach your clipboard. Copy the line by hand.",
+    fine: connected ? [] : fineLines(repo, person.id === owner),
   };
 }
 
@@ -217,10 +271,10 @@ export function isConnectPath(pathname: string): boolean {
 
 /** How wide the flag on the plug is drawn for a name, in the scene's own units: never under 150, never over 205. */
 export function flagWidth(name: string): number {
-  return Math.max(150, 34 + name.length * 25);
+  return Math.min(205, Math.max(150, 34 + name.length * 25));
 }
 
-/** The size the name is written in on the flag, in the scene's own units: 40, and smaller from the seventh letter on. Round 2: not built yet. */
-export function flagNameSize(_name: string): number {
-  return 0;
+/** The size the name is written in on the flag, in the scene's own units: 40, and smaller from the seventh letter on. */
+export function flagNameSize(name: string): number {
+  return Math.min(40, Math.floor(((flagWidth(name) - 34) / name.length) * 1.6));
 }
