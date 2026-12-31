@@ -43,9 +43,9 @@ export interface PostsPage {
 const POSTS_PATH = "/posts";
 const POSTS_A_PAGE = 50;
 
-/** Only ids the board holds are passed in here, never the text of the address. */
+/** Only ids the board holds are passed in here, never the text of the address. Each goes in as one value, whatever a hand-written id holds. */
 function postsHref(by: string | null, before?: string): string {
-  const asked = [by !== null && `by=${by}`, before !== undefined && `before=${before}`].filter(Boolean);
+  const asked = [by !== null && `by=${encodeURIComponent(by)}`, before !== undefined && `before=${encodeURIComponent(before)}`].filter(Boolean);
   return asked.length > 0 ? `${POSTS_PATH}?${asked.join("&")}` : POSTS_PATH;
 }
 
@@ -71,7 +71,7 @@ function whoseEntries({ board, nowMs }: HomeInput, posted: HubEvent[], chosen: P
       name: nameToPick(person, board.people),
       small: newest ? `${count} The last one ${whenPosted(Date.parse(newest.at), nowMs)}.` : count,
       href: postsHref(person.id),
-      chosen: person.id === chosen?.id,
+      chosen: chosen !== null && person.id === chosen.id,
       cable: cableAt(index),
     };
   });
@@ -95,7 +95,9 @@ function byDay(posts: HomePost[], events: HubEvent[]): PostsDay[] {
 export function postsPage(input: HomeInput, query: PostsQuery = {}): PostsPage {
   const { board } = input;
   const posted = board.activity.filter(isPost);
-  const person = board.people.find((candidate) => candidate.id === query.by) ?? null;
+  // Only a name in the address picks a person. Without one, a team entry that has no id must not match.
+  const asked = typeof query.by === "string" && query.by !== "" ? query.by : null;
+  const person = asked === null ? null : (board.people.find((candidate) => candidate.id === asked) ?? null);
   const name = person && nameToPick(person, board.people);
   const by = person?.id ?? null;
 
