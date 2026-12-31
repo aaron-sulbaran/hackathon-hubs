@@ -731,8 +731,8 @@ export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: s
     return { post: { type: "item.update", ref: need.id, title: UNBLOCKED, data: { lane: "in_flight" } }, said: `Marked as done. ${nameOf(board, blockedPerson(item))}’s agent reads it before its next step.` };
   }
   if (need.kind === "question" && key === KEY.send) {
-    const answer = typedTitle("", typed ?? "");
-    return answer ? { post: { type: "question.answer", ref: need.id, ...answer }, said: "Sent to the team." } : null;
+    const post = answerPost(need.id, typed ?? "");
+    return post ? { post, said: "Sent to the team." } : null;
   }
   if (need.kind === "decision" && (key === KEY.accept || key === KEY.reject)) {
     const title = oneLine(board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence);
@@ -743,6 +743,12 @@ export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: s
     return { post: { type: "submission.mark", title: "Marked the project as submitted." }, said: `Marked as submitted at ${formatTime(nowMs)}.` };
   }
   return null;
+}
+
+/** A typed answer to a question. The page calls this with what was really typed. Null when nothing was typed. */
+export function answerPost(ref: string, typed: string): HomeAct | null {
+  const answer = typedTitle("", typed);
+  return answer ? { type: "question.answer", ref, ...answer } : null;
 }
 
 /** What "Take it back" posts. */

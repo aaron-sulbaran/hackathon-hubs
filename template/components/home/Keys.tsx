@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAct, useHub } from "@/components/HubContext";
 import type { WebEventInput } from "@/lib/web/event-input";
-import { agentNotePost, replyPost, type HomeAct, type HomePost } from "@/lib/web/home";
+import { answerPost, agentNotePost, replyPost, type HomeAct, type HomePost } from "@/lib/web/home";
 
 // Every key on the home page that posts. What a key posts, and the line that
 // stays after it, are the page's data: the server hands each key its post, and
@@ -160,16 +160,21 @@ export function NoteForm({ id, label, send, note }: { id: string; label: string;
       input.focus();
       return;
     }
+    // The data layer builds every post from what was typed: it clips a long one and keeps the whole in the text.
+    const post = note.kind === "answer" ? answerPost(note.key.post.ref ?? "", typed) : note.kind === "agent" ? agentNotePost(note.name, typed) : replyPost(note.post, typed);
+    if (!post) {
+      input.focus();
+      return;
+    }
     if (note.kind === "answer") {
       const { key } = note;
       say(null);
-      void save({ ...key.post, title: typed }, () => {
+      void save(post, () => {
         input.value = "";
         say(key.said);
       });
       return;
     }
-    const post = note.kind === "agent" ? agentNotePost(note.name, typed) : replyPost(note.post, typed);
     void save(post, () => {
       input.value = "";
     });
