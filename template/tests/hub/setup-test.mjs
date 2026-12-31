@@ -1051,10 +1051,33 @@ test("the first person is the owner, even when a later one has the sample owner'
   // The owner invites the others, so Ada is on the list and Bo is not.
   assert.match(result.stdout, /with write access: ada-gh\n/);
 
-  // Once a real team is set, the owner stays who it is when someone is added in front of nobody.
-  const later = await runSetup(box, ["--yes", "--person", "name=Cy Reed;github=cy-gh"]);
-  assert.equal(later.code, 0, later.stderr);
+  // A real team's owner is kept wherever they stand in the list.
+  const reordered = await runSetup(box, ["--yes", "--replace-team", "--person", "name=Ada Wong;github=ada-gh", "--person", "name=Bo Stone;github=bo-gh"]);
+  assert.equal(reordered.code, 0, reordered.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(box.hubDir, "team.json"), "utf8")).people.map((person) => person.id), ["ada", "bo"]);
   assert.equal(JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).hub.owner, "bo");
+});
+
+test("an owner somebody chose is kept: with --owner on a rerun, and one written into the config by hand", async () => {
+  const ownerOf = (box) => JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).hub.owner;
+  // People who look like the sample (placeholder names, no usernames), with the second one as owner.
+  const tried = makeSandbox({ fakes: false, withHubCli: false });
+  const first = await runSetup(tried, ["--yes", "--timezone", "UTC", "--name", "Winter Build", "--person", "name=Bo Example", "--person", "name=Cy Example", "--owner", "cy"]);
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(ownerOf(tried), "cy");
+  const again = await runSetup(tried, []);
+  assert.equal(again.code, 0, `${again.stdout}\n${again.stderr}`);
+  assert.equal(ownerOf(tried), "cy");
+
+  // The checklist's by-hand path: the owner put their id in the config before setup replaced the sample people.
+  const byHand = makeSandbox({ fakes: false, withHubCli: false });
+  const configPath = join(byHand.hubDir, "hub.config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  config.hub.owner = "bo";
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  const run = await runSetup(byHand, ["--yes", "--timezone", "UTC", "--name", "Winter Build", "--person", "name=Al Reed;github=al-gh", "--person", "name=Bo Stone;github=bo-gh"]);
+  assert.equal(run.code, 0, run.stderr);
+  assert.equal(ownerOf(byHand), "bo");
 });
 
 test("a bad flag stops setup before anything is written", async () => {
