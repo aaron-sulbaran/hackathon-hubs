@@ -257,17 +257,30 @@ test("the list of what setup does in your accounts holds only what will really h
     "Vercel   sets a new key on sample-hackathon-hub and deploys again",
     "         everyone has to open the new unlock link",
   ]);
+  // A board whose key is no longer on Vercel gets a new one: the list says a new key, not only a deploy.
+  assert.deepEqual(accountActions(planFacts({ ...finished, hubKeySet: false })), [
+    "Vercel   sets a new key on sample-hackathon-hub and deploys again",
+    "         everyone has to open the new unlock link",
+  ]);
   // A project that was there before, named on purpose with --vercel-project.
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], vercelProjectReused: true })), [
     "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
     "Vercel   deploys to your existing project sample-hackathon-hub in tester-team and sets a new key",
     "         this replaces what that project shows now",
   ]);
-  // With --yes and a token in the environment, setup saves it without a question, so the list says so. Last line.
+  // With --yes and a token in the environment, setup saves it without a question, so the list says so. The
+  // board is deployed once more with the token, and the list names every deploy the run makes.
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], tokenFromEnv: true })), [
     "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
     "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
     "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
+    "Vercel   deploys sample-hackathon-hub again",
+  ]);
+  // A run that deploys anyway and then saves a token deploys twice, and says so.
+  assert.deepEqual(accountActions(planFacts({ ...finished, tokensSet: false, tokenFromEnv: true, forceDeploy: true })), [
+    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
+    "Vercel   deploys sample-hackathon-hub again",
   ]);
   assert.deepEqual(accountActions(planFacts({ ...finished, tokenFromEnv: true })), [], "a token that is already set is not saved again");
   // A token for a board that is otherwise done: setup deploys again once it is saved, so the list says that too.
@@ -285,6 +298,21 @@ test("the list of what setup does in your accounts holds only what will really h
   // New commits for a repo that exists; a late teammate.
   assert.deepEqual(accountActions(planFacts({ ...finished, unpushed: true })), ["GitHub   pushes this folder to ada-gh/sample-hackathon-hub"]);
   assert.deepEqual(accountActions(planFacts({ ...finished, invitesToSend: ["alan-gh"] })), ["GitHub   invites alan-gh (GitHub emails them)"]);
+  // The push line names where git really pushes. An origin that is no GitHub repo is named by its address, also
+  // when the hub has a repo on record; an address that cannot be shown whole is named as the remote.
+  const elsewhere = { ...finished, unpushed: true, originRemote: true, originRepo: "", originAddress: "/srv/git/hub.git" };
+  assert.deepEqual(accountActions(planFacts(elsewhere)), ["Git      pushes this folder to /srv/git/hub.git"]);
+  assert.deepEqual(accountActions(planFacts({ ...elsewhere, originAddress: "" })), ["Git      pushes this folder to origin"]);
+  assert.deepEqual(accountActions(planFacts({ ...finished, unpushed: true, originRemote: true, originRepo: "ada-gh/other-hub" })), ["GitHub   pushes this folder to ada-gh/other-hub"]);
+  // After a line that starts "Git", the invite line names its own account.
+  assert.deepEqual(accountActions(planFacts({ ...elsewhere, invitesToSend: ["alan-gh"] })), [
+    "Git      pushes this folder to /srv/git/hub.git",
+    "GitHub   invites alan-gh (GitHub emails them)",
+  ]);
+  // The invite line carries the logins it names, so each invite can be held against the list.
+  assert.deepEqual(setupPure.accountActionEntries(planFacts({ ...finished, invitesToSend: ["alan-gh"] })), [
+    { account: "github", line: "GitHub   invites alan-gh (GitHub emails them)", invites: ["alan-gh"] },
+  ]);
   // The board went live before the hub had a repo (no gh on the first run). The run that creates the repo
   // also sets HUB_REPO on that board and deploys it again, so the same list says so.
   assert.deepEqual(accountActions(planFacts({ ...finished, originExists: false, repo: "", hubRepoSet: false, invitesToSend: ["grace-gh", "linus-gh"] })), [
@@ -314,6 +342,11 @@ test("requireApproved stops an account action that was not on the list", () => {
   const githubOnly = { github: true, vercel: false };
   assert.equal(requireApproved(githubOnly, "github", "push to ada-gh/sample-hackathon-hub"), undefined);
   assert.throws(() => requireApproved(githubOnly, "vercel", "deploy sample-hackathon-hub"), notOnTheList("deploy sample-hackathon-hub"));
+  // An invite is approved by login, not by account: one the list did not name stops, whatever else was approved.
+  const withInvites = { github: true, vercel: true, invites: ["Grace-GH"] };
+  assert.equal(requireApproved(withInvites, "github", "invite grace-gh", { invite: "grace-gh" }), undefined);
+  assert.throws(() => requireApproved(withInvites, "github", "invite alan-gh", { invite: "alan-gh" }), notOnTheList("invite alan-gh"));
+  assert.throws(() => requireApproved(both, "github", "invite alan-gh", { invite: "alan-gh" }), notOnTheList("invite alan-gh"));
   const vercelOnly = { github: false, vercel: true };
   assert.equal(requireApproved(vercelOnly, "vercel", "set HUB_KEY on sample-hackathon-hub"), undefined);
   assert.throws(() => requireApproved(vercelOnly, "github", "invite grace-gh"), notOnTheList("invite grace-gh"));
@@ -937,10 +970,16 @@ test("with no terminal and no --yes, setup shows the list, stops before it creat
 
 test("when nothing will happen in an account, there is nothing to ask", async () => {
   const box = makeSandbox();
-  const run = await runSetup(box, [...TERMINAL_ARGS, "--skip-github", "--skip-vercel"]);
+  const report = join(box.root, "setup-report.json");
+  const run = await runSetup(box, [...TERMINAL_ARGS, "--skip-github", "--skip-vercel"], { HUB_SETUP_REPORT: report });
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
   assert.ok(!run.stdout.includes("Next, setup does this in your accounts") && !run.stdout.includes(QUESTION), run.stdout);
   assert.deepEqual(accountCalls(calls(box)), []);
+  // The GitHub step was printed under "By hand" and no message for the team could be printed yet, so whoever
+  // started setup (the scaffolder) hears that a step is still the person's, and does not say to send a message.
+  assert.ok(run.stdout.includes("By hand (gh is not logged in, or --skip-github):"), run.stdout);
+  assert.ok(run.stdout.includes("Not yet. Your team needs the GitHub repo first"), run.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { byHand: ["github"] });
 });
 
 test("on a terminal, Enter at the question means no", async (t) => {
@@ -1066,6 +1105,11 @@ test("an origin that is not on GitHub is named by its address, without the crede
   assert.notEqual(pushedMain(box), before);
   assert.equal(pushedMain(box), gitOut(box, ["rev-parse", "HEAD"]));
 
+  // A repo on record does not change where git pushes: the line still names the origin's address.
+  const recorded = await runSetup(box, ["--yes", "--location", "Room 9", "--repo", "ada-gh/winter-build-hub", "--dry-run"]);
+  assert.equal(recorded.code, 0, recorded.stderr);
+  assert.equal(pushLine(recorded.stdout), `${GIT_PUSHES}${box.bare}`);
+
   // An address that carries a name and a password: the line shows the address without them. A dry run, so git
   // never contacts that address.
   spawnSync("git", ["remote", "set-url", "origin", "http://deploy-bot:not-a-real-password-0001@127.0.0.1:9/team/hub.git"], { cwd: box.hubDir, env: box.env });
@@ -1097,9 +1141,6 @@ test("an origin that is not on GitHub is named by its address, without the crede
     ["a port that is no number", "https://deploy-bot:not-a-real-password-0001@example.com:badport/team/hub.git"],
     ["the short form with a password", "deploy-bot:not-a-real-password-0001@example.com:team/hub.git"],
     ["a fragment", "https://example.com/team/hub.git#not-a-real-token-0002"],
-    // A password typed as it is, with a slash and a question mark in it: no URL, and the text has to go as a whole.
-    ["a password with a slash and a question mark", "https://deploy-bot:not-a-real/pass?word-0003@example.com/team/hub.git"],
-    ["the short form with such a password", "deploy-bot:not-a-real/pass?word-0003@example.com:team/hub.git"],
   ]) {
     spawnSync("git", ["remote", "set-url", "origin", address], { cwd: box.hubDir, env: box.env });
     const listed = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
@@ -1112,7 +1153,22 @@ test("an origin that is not on GitHub is named by its address, without the crede
       endsWithThePath: line.endsWith("team/hub.git"),
     });
   }
-  assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment", "a password with a slash and a question mark", "the short form with such a password"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
+  assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
+
+  // An address that cannot be shown whole without the risk of a secret is not shown in part: the line names the
+  // remote instead. A password typed as it is, with a slash and a question mark in it, is such a case, and so is
+  // an "@" in a path, where nothing tells a secret from a folder.
+  for (const address of [
+    "https://deploy-bot:not-a-real/pass?word-0003@example.com/team/hub.git",
+    "deploy-bot:not-a-real/pass?word-0003@example.com:team/hub.git",
+    "https://example.com/team/hub@v2.git",
+  ]) {
+    spawnSync("git", ["remote", "set-url", "origin", address], { cwd: box.hubDir, env: box.env });
+    const listed = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
+    assert.equal(listed.code, 0, `${address}: ${listed.stderr}`);
+    assert.equal(pushLine(listed.stdout), `${GIT_PUSHES}origin`, address);
+    for (const secret of ["not-a-real/pass", "word-0003", "deploy-bot"]) assert.ok(!`${listed.stdout}${listed.stderr}`.includes(secret), `${secret} reached the output`);
+  }
 
   // On the helper itself: nothing that stands before the last "@" reaches the result, whatever follows it. A
   // password can hold any character, so no shape of what comes after it is trusted.
@@ -1135,6 +1191,18 @@ test("an origin that is not on GitHub is named by its address, without the crede
   assert.deepEqual(
     ["git@github.com:ada/hub.git", "https://github.com/ada/hub.git", "ssh://git@example.com:22/team/hub.git", "https://deploy-bot:not-a-real-password-0001@example.com/team/hub.git?x=1#y"].map((address) => setupPure.addressWithoutCredentials(address)),
     ["github.com:ada/hub.git", "https://github.com/ada/hub.git", "ssh://example.com:22/team/hub.git", "https://example.com/team/hub.git"],
+  );
+
+  // No half addresses: where what stands before an "@" could be a secret or could be part of the path, the
+  // helper shows nothing, and the list names the remote.
+  assert.deepEqual(
+    [
+      "https://example.com/team/hub@v2.git",
+      "example.com:team/with@sign/hub.git",
+      "https://deploy-bot:8080/not-a-real-password-0001@example.com/team/hub.git",
+      "https://deploy-bot:not-a-real/pass?word-0003@example.com/team/hub.git",
+    ].map((address) => setupPure.addressWithoutCredentials(address)),
+    ["", "", "", ""],
   );
 
   // A folder on this machine holds no credentials, whatever stands in its name: the path is shown whole.
@@ -1369,6 +1437,10 @@ test("whatever a run does in an account is on its list and in its dry run, and n
         ["saves the token", says(/saves the GitHub tokens? from /), done(/^vercel env add HUB_(READ|WRITE)_TOKEN /)],
       ];
       const differences = [];
+      // Every deploy the run makes is on the list, and every one on the list is made.
+      const deploysListed = list.filter((line) => /^Vercel .*\bdeploys\b/.test(line)).length;
+      const deploysMade = did.filter((call) => /^vercel deploy /.test(call)).length;
+      if (deploysListed !== deploysMade) differences.push(`the list names ${deploysListed} deploys and the run made ${deploysMade}`);
       if (run.code !== 0) differences.push(`ended with exit code ${run.code}: ${run.stderr.trim().split("\n")[0]}`);
       for (const [what, listed, happened] of pairs) {
         if (happened && !listed) differences.push(`${what}: done, and not on the list`);
@@ -1930,6 +2002,11 @@ test("--tokens sets one token as both board variables, through stdin only", asyn
     "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
     "Vercel   deploys sample-hackathon-hub again",
   );
+  // The folder is linked to the project setup made. Another name given with --vercel-project does not move it,
+  // so the list names the project the token really goes to.
+  const named = await runSetup(box, ["--tokens", "--yes", "--dry-run", "--vercel-project", "another-project"], { HUB_TOKEN: token });
+  assert.equal(named.code, 0, named.stderr);
+  assert.equal(accountListOf(named.stdout), tokenList, named.stdout);
   // The dry run shows the list the real run shows, with --yes and without it, and changes nothing.
   const dryLists = [];
   for (const flags of [["--tokens", "--yes", "--dry-run"], ["--tokens", "--dry-run"]]) {
