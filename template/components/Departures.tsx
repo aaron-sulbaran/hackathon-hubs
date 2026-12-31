@@ -29,7 +29,7 @@ function Digits({ value, unit, label }: { value: number; unit: string; label: st
         <span
           key={`${i}-${digit}`}
           aria-hidden="true"
-          className="flex h-[52px] w-[38px] animate-flap items-center justify-center rounded-[6px] bg-board-tile font-[family-name:var(--font-doto)] text-[40px] leading-none font-black text-board-tile-ink tabular-nums sm:h-[58px] sm:w-[42px] sm:text-[44px]"
+          className="flex h-[52px] w-[38px] animate-flap items-center justify-center rounded-[6px] bg-board-tile font-[family-name:var(--font-archivo)] text-[40px] leading-none font-black text-board-tile-ink tabular-nums sm:h-[58px] sm:w-[42px] sm:text-[44px]"
         >
           {digit}
         </span>

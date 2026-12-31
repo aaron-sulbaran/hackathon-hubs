@@ -2,7 +2,6 @@
 // so the route can wrap them in a document. The lines are not here: the route reads them from
 // kb/pitch-script.md plus saved edits and passes them in a script#script-data element.
 export const SCRIPT_HEAD = String.raw`<title>Pitch Dry Run Script</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap">
 <style>
   /* Layout: one reading column, a sticky clock bar on top, each part a run-sheet block of numbered cues. */
   :root {
@@ -11,8 +10,8 @@ export const SCRIPT_HEAD = String.raw`<title>Pitch Dry Run Script</title>
     --quiet-bg: #F7F1EA; --quiet-ink: #565E80;
     --good: #2F6B55; --warn: #8A5A1F; --bad: #9C4A59; --cut-bg: #FBEBD9;
     --sp-1: #3E5BA0; --sp-2: #9C4A59; --sp-3: #8A5A1F; --sp-4: #2F6B55; --sp-5: #7A5B0E; --sp-6: #5B4B8A; --sp-open: #565E80;
-    --font-display: "Lexend", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-    --font-body: "Lexend", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    --font-display: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --font-body: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
     --font-mono: ui-monospace, "SF Mono", monospace;
   }
   @media (prefers-color-scheme: dark) {
