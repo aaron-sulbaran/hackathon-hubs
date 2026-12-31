@@ -92,12 +92,17 @@ export function eventRelPath(event) {
 
 /**
  * One line of a value: every run of whitespace and control characters becomes one space,
- * then the ends are trimmed. A value that is not a string or a number gives an empty string.
+ * then the ends are trimmed. Direction marks and zero width characters are removed, since
+ * they can reverse or hide the tail of a line. A value that is not a string or a number
+ * gives an empty string.
  * @param {unknown} value
  */
 export function oneLine(value) {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
-  return String(value).replace(/[\s\u0000-\u001F\u007F-\u009F]+/gu, ' ').trim();
+  return String(value)
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069]/gu, '')
+    .replace(/[\s\u0000-\u001F\u007F-\u009F\u2028\u2029]+/gu, ' ')
+    .trim();
 }
 
 /** @param {unknown} value @param {number} max */
@@ -153,7 +158,7 @@ export function validateEvent(obj, options = {}) {
   if (typeof obj.type !== 'string' || !/^[a-z][a-z0-9_.-]*$/.test(obj.type)) {
     return { ok: false, reason: 'type missing or malformed' };
   }
-  if (typeof obj.title !== 'string' || !obj.title.trim()) return { ok: false, reason: 'title missing' };
+  if (typeof obj.title !== 'string' || !oneLine(obj.title)) return { ok: false, reason: 'title missing' };
   if (obj.text !== undefined && obj.text !== null && typeof obj.text !== 'string') {
     return { ok: false, reason: 'text must be a string' };
   }
@@ -241,7 +246,7 @@ export function makeEvent(input) {
     ...(input.via === 'agent' && input.agent ? { agent: input.agent } : {}),
     type: input.type,
     ...(input.ref ? { ref: input.ref } : {}),
-    title: clip(String(input.title ?? '').trim(), TITLE_MAX),
+    title: clip(oneLine(input.title ?? ''), TITLE_MAX),
     ...(input.text ? { text: clip(input.text, TEXT_MAX) } : {}),
     data: input.data ?? {},
   };

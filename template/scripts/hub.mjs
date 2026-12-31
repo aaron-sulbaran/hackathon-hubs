@@ -671,14 +671,26 @@ function fromLabel(name, via) {
 }
 
 /**
+ * JSON with every character that could end a line for some reader, steer a terminal, or
+ * reverse the reading order written as its escape, so a post's data cannot write a line
+ * of the tool's own output. The result still parses back to the stored values.
+ * @param {any} value @param {number} [space]
+ */
+function safeJson(value, space) {
+  return JSON.stringify(value, null, space).replace(/[\u007F-\u009F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069]/gu, (character) => `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
  * Lines of a post's own text, each fenced so it cannot pass as the tool's own output.
- * Control characters become spaces; leading spaces stay.
+ * Control characters become spaces; leading spaces stay. The line and paragraph
+ * separators some readers split on count as line breaks, so each part gets its own
+ * fence, and direction marks and zero width characters are dropped.
  * @param {any} text @param {string} indent @param {number} [limit]
  */
 function fencedText(text, indent, limit) {
-  const lines = String(text).split('\n');
+  const lines = String(text).split(/\n|\u0085|\u2028|\u2029/);
   const shown = limit ? lines.slice(0, limit) : lines;
-  return shown.map((line) => `${indent}| ${line.replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')}`).join('\n');
+  return shown.map((line) => `${indent}| ${line.replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069]/gu, '').replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')}`).join('\n');
 }
 
 // ---------- write path ----------
@@ -1319,15 +1331,26 @@ COMMANDS.show = {
     const found = findObject(b, id);
     if (!found.object) {
       const event = b.activity.find((entry) => entry.id === id);
-      if (event) return console.log(JSON.stringify(event, null, 2));
+      if (event) return console.log(safeJson(event, 2));
       throw new UsageError(`Nothing with id ${id} on the board. Run ${HUB} sync, then try again.`);
     }
     const object = found.object;
     const out = [`${found.kind} ${printed(id)}: ${printed(object.title ?? object.focus)}`];
-    const skip = new Set(['id', 'title', 'notes', 'comments', 'history', 'answers', 'settled', 'resolved', 'text']);
+    const skip = new Set(['id', 'title', 'notes', 'comments', 'history', 'answers', 'settled', 'resolved', 'text', 'askedVia', 'proposedVia']);
     for (const [field, value] of Object.entries(object)) {
       if (skip.has(field) || value === null || value === undefined || (Array.isArray(value) && !value.length) || value === '') continue;
-      const shown = Array.isArray(value) ? value.map((entry) => `\n    - ${printed(entry)}`).join('') : field.endsWith('At') || field === 'due' ? `${formatWhen(value)} (${printed(value)})` : printed(value);
+      const shown =
+        field === 'askedBy'
+          ? fromLabel(value, object.askedVia)
+          : field === 'proposedBy'
+            ? fromLabel(value, object.proposedVia)
+            : Array.isArray(value)
+              ? value.map((entry) => `\n    - ${printed(entry)}`).join('')
+              : field.endsWith('At') || field === 'due'
+                ? `${formatWhen(value)} (${printed(value)})`
+                : typeof value === 'boolean'
+                  ? String(value)
+                  : printed(value);
       out.push(`  ${field}: ${shown}`);
     }
     if (typeof object.text === 'string' && object.text) out.push(`  text:\n${fencedText(object.text, '    ')}`);
@@ -1338,11 +1361,11 @@ COMMANDS.show = {
         out.push(`  ${formatWhen(event.at)}  ${actorLabel(event)} ${printed(event.type)}: ${printed(event.title)}`);
         if (event.text) out.push(fencedText(event.text, '      ', 12));
         const extras = Object.entries(event.data ?? {}).filter(([, value]) => value !== undefined && value !== '');
-        if (extras.length) out.push(`      data: ${JSON.stringify(Object.fromEntries(extras))}`);
+        if (extras.length) out.push(`      data: ${safeJson(Object.fromEntries(extras))}`);
       }
     }
     const mentions = b.activity.filter((event) => event.ref !== id && (event.text ?? '').includes(`[[${id}]]`));
-    if (mentions.length) out.push(`Mentioned in: ${mentions.slice(0, 8).map((event) => `${printed(event.ref ?? event.id)} (${printed(event.by)})`).join(', ')}`);
+    if (mentions.length) out.push(`Mentioned in: ${mentions.slice(0, 8).map((event) => `${printed(event.ref ?? event.id)} (${fromLabel(event.by, event.via)})`).join(', ')}`);
     console.log(withBoardNote(out.join('\n')));
   },
 };
