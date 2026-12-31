@@ -316,11 +316,13 @@ const LOCK_STALE_MS = 120000;
 const LOCK_WAIT_MS = 90000;
 
 /**
- * The lock directory in the shared git dir, or null outside a git repo. Resolving it through
- * git (instead of assuming HUB_ROOT/.git is a folder) keeps the lock working in a worktree,
- * where .git is a file.
+ * The lock directory in the shared git dir, or null when this folder is not its own git repo
+ * (a plain folder, or a folder inside some other repo, whose git dir is not the hub's to lock).
+ * Resolving it through git (instead of assuming HUB_ROOT/.git is a folder) keeps the lock
+ * working in a worktree, where .git is a file.
  */
 function lockDir() {
+  if (!isOwnRepo()) return null;
   const common = git(['rev-parse', '--git-common-dir']);
   if (!common.ok || !common.out) return null;
   return join(resolve(HUB_ROOT, common.out), 'hub-cli.lock');

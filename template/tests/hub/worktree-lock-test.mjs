@@ -21,12 +21,14 @@ function sh(args, cwd) {
   return result.stdout.trim();
 }
 
+const BASE_TMP = process.env.HUB_TEST_TMP ?? tmpdir();
 let worktree;
 let lockPath;
 let withRepoLock;
 
 before(async () => {
-  const root = mkdtempSync(join(tmpdir(), 'hub-worktree-lock-'));
+  mkdirSync(BASE_TMP, { recursive: true });
+  const root = mkdtempSync(join(BASE_TMP, 'hub-worktree-lock-'));
   const clone = join(root, 'clone');
   mkdirSync(clone);
   sh(['init', '-q', '-b', 'main'], clone);
@@ -44,7 +46,7 @@ before(async () => {
 });
 
 test('withRepoLock runs the work in a git worktree and cleans up', () => {
-  assert.equal(withRepoLock(() => 'ok'), 'ok');
+  assert.equal(withRepoLock(() => existsSync(lockPath)), true, 'the lock is held while the work runs');
   assert.equal(existsSync(lockPath), false);
 });
 
