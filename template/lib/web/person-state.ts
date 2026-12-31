@@ -127,11 +127,12 @@ function stateFrom(board: Board, pulses: Pulse[], id: string, nowMs: number): Pe
   const blocked = longestBlocked(board, id);
   if (blocked) return timed(id, "blocked", blocked.sinceMs, blocked.item.id, nowMs);
 
-  // An agent whose last word was that its session ended has stopped: quiet at once, whatever else is still open.
+  // An agent whose last word was that its session ended has stopped: a recent post no longer counts as work.
+  // A second session of theirs that is still live does.
   const lastPost = latestBy(posts, (post) => Date.parse(post.at));
   const lastWordEndedSession = lastPost !== null && lastPost.type === "session.end" && Date.parse(lastPost.at) === lastSignOfLifeMs;
   const heardFromLately = nowMs - lastSignOfLifeMs <= IDLE_AFTER_MS;
-  if (!lastWordEndedSession && (hasLiveSession(board, id) || heardFromLately)) {
+  if (hasLiveSession(board, id) || (heardFromLately && !lastWordEndedSession)) {
     const item = itemInFlight(board, id, pulse);
     return item ? timed(id, "working", claimedAtMs(item, id), item.id, nowMs) : untimed(id, "working", wordWithNoItem(postTimes, nowMs));
   }
