@@ -1,6 +1,26 @@
 # Proposal: a save happens once, and a wait shows
 
-December 31, 2026. Status: waiting for a plan to be chosen. No code yet. Read and tried on `main` at 8a249ee.
+December 31, 2026. Status: plan A chosen, with the changes below. No code yet; the build waits for the maintainer's go. Read and tried on `main` at 8a249ee.
+
+## The choice: plan A, with three changes
+
+1. **One receipt per item, not two.** `MoveLane` uses the `act` and `state` of the item card it sits in, instead of its own `useAct()`. The old "Saved to the hub" comes from the card's own state, so a second receipt would show that line next to the new error. Sharing it also stops a claim and a move on the same item from going out together. This replaces "one guard per control" for that card; comments keep their own.
+2. **A save that worked must not report an error.** In `lib/web/write.ts`, GitHub can store the file while its reply is lost (a 502, or no answer). The next attempt writes the same path without a `sha`, GitHub refuses it with a 422, and the board says the save failed. Pressing again then writes a second event. On a 422 after an earlier attempt, read the path back: if the file is there with this event's id, the save worked. This was found by reading the code, not tried against GitHub.
+3. **The tabs (item 3) are not a second PR now.** The tabs are due to be redrawn, so "a pressed tab changes at once" becomes a requirement of that work, with `useLinkStatus` as the suggested way.
+
+| Step | Where | Executor | Why |
+|---|---|---|---|
+| Failing tests first: two calls at once post one event; the guard opens again after an error; a 502 then a 422 with the file present is a success, and with the file absent is an error | `tests/web/write.test.ts`, one new test for the guard | Claude | Tests come from whoever does not write the code |
+| The guard, as a small plain function that `useAct` uses | `components/HubContext.tsx` and its helper | Builder | Small, fully covered by the tests |
+| Add item, Ask and Settle turn off while saving | `BoardView.tsx`, `DecideView.tsx` | Builder | Copies what Post does |
+| Move to: keeps the picked lane while saving, is off until it ends, goes back with the error if it fails | `BoardView.tsx` | Builder | Behavior only, no new look |
+| The read-back after a 422 | `lib/web/write.ts` | Builder | Covered by the tests |
+
+"Done when" 1, 2, 3 and 5 below apply. Number 4 moves with the tabs.
+
+**Known and left out:** if the browser itself loses the connection after the server saved, pressing again still writes a second event. Closing that needs an id made in the browser, which changes the write endpoint, so it is separate work.
+
+The rest of this page is the proposal as it was written.
 
 This started as a look at how fast the board feels. The more useful find was two bugs in how it saves.
 
