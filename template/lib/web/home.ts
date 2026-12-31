@@ -633,6 +633,8 @@ export interface HomeAct {
   type: string;
   ref?: string;
   title: string;
+  /** The whole of what was typed, when it did not fit the title. */
+  text?: string;
   data?: Record<string, unknown>;
 }
 

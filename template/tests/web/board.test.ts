@@ -112,6 +112,13 @@ describe("web event input", () => {
     expect(built.data).toMatchObject({ via: "web", by: "ada", type: "item.add" });
     expect(built.data?.ref).toMatch(/^t-[a-z0-9]{4}$/);
     expect(built.data?.id).toMatch(/^\d{13}-ada-[a-z0-9]{4}$/);
+    // A note is about nothing in particular: from the board too it needs no ref, as from the tool.
+    const note = buildWebEvent({ by: "ada", type: "note", title: "For Grace\u2019s agent: the store list is in the drive" }, ids);
+    expect(note.error).toBeNull();
+    expect(note.data).toMatchObject({ via: "web", by: "ada", type: "note", title: "For Grace\u2019s agent: the store list is in the drive" });
+    expect(note.data?.ref).toBeUndefined();
+    // With a ref it stays a note on that thing.
+    expect(buildWebEvent({ by: "ada", type: "note", ref: "t-aaaa", title: "Half done" }, ids).data).toMatchObject({ via: "web", type: "note", ref: "t-aaaa" });
   });
 
   it("lets a person pass a gate from the web", () => {

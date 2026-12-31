@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { makeEvent, SETUP_AGENT } from "@/lib/hub/schema.mjs";
 import { agentNotePost, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
+import { buildWebEvent } from "@/lib/web/event-input";
 import { parseKbPage } from "@/lib/web/kb";
 import type { AgendaEntry } from "@/lib/web/playbook";
 import type { Board, HubEvent, Via } from "@/lib/web/types";
@@ -76,6 +77,29 @@ describe("the clock", () => {
       expect(onlyStartAfter).toMatchObject({ kind: "no-dates", title: "Dates", titleHidden: true, big: ["No deadline yet"], timer: false, takeBack: false, left: null, copy: "Add our event\u2019s submission time to the hub." });
       expect(onlyStartAfter.lines).toEqual(["Ask your agent: add our event\u2019s submission time to the hub."]);
     }
+  });
+
+  it("takes a date that did not parse as a date that is not known: the clock, the submission question, the schedule", () => {
+    const closes: AgendaEntry = { id: "config-submit", title: "Submissions due", kind: "deadline", startMs: deadlineMs, endMs: deadlineMs, point: true, where: null, source: "deadline" };
+    const agenda: AgendaEntry[] = [{ id: "c-s", title: "Hacking starts", kind: "event", startMs, endMs: startMs + 15 * MIN, point: false, where: null, source: "calendar" }, closes, { id: "c-3", title: "Expo and judging, main hall", kind: "event", startMs: clockAt("10:00"), endMs: clockAt("12:00"), point: false, where: null, source: "calendar" }];
+    for (const notADate of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const pairs: [Partial<HomeInput>, Partial<HomeInput>][] = [
+        [{ startMs: notADate }, { startMs: null }],
+        [{ deadlineMs: notADate }, { deadlineMs: null }],
+        [{ startMs: notADate, deadlineMs: notADate }, { startMs: null, deadlineMs: null }],
+      ];
+      for (const nowMs of [startMs - 48 * MIN, deadlineMs - 406 * MIN, deadlineMs - 60 * MIN, deadlineMs + 30 * MIN]) {
+        for (const [unparsed, unknown] of pairs) {
+          expect(homeClock(bare(nowMs, unparsed))).toEqual(homeClock(bare(nowMs, unknown)));
+          expect(homeClock(marked(bare(nowMs, unparsed), deadlineMs - 120 * MIN))).toEqual(homeClock(marked(bare(nowMs, unknown), deadlineMs - 120 * MIN)));
+          expect(homeNeeds(connected(nowMs, [], unparsed))).toEqual(homeNeeds(connected(nowMs, [], unknown)));
+          expect(homeSchedule(bare(nowMs, { agenda, ...unparsed }))).toEqual(homeSchedule(bare(nowMs, { agenda, ...unknown })));
+          expect(homeSchedule(marked(bare(nowMs, { agenda, ...unparsed }), deadlineMs - 120 * MIN))).toEqual(homeSchedule(marked(bare(nowMs, { agenda, ...unknown }), deadlineMs - 120 * MIN)));
+        }
+      }
+    }
+    expect(JSON.stringify(homeClock(bare(deadlineMs - 60 * MIN, { deadlineMs: Number.NaN })))).not.toContain("NaN");
+    expect(homeNeeds(connected(deadlineMs - 60 * MIN, [], { deadlineMs: Number.NaN }))).toEqual([]);
   });
 
   it("keeps a zero on the big clock and never says \"1 hours\"", () => {
@@ -250,6 +274,46 @@ describe("needs you", () => {
     expect([sees("ada", "ada"), sees("ada", "grace"), sees("ada", "linus"), sees("ada", null)]).toEqual([true, false, false, true]);
     expect([sees("team", "ada"), sees("team", "grace"), sees("team", "linus"), sees("team", null)]).toEqual([true, true, false, true]);
     expect([sees(undefined, "ada"), sees(undefined, "grace"), sees(undefined, "linus"), sees(undefined, null)]).toEqual([true, true, false, true]);
+    // A name that is not on the team counts as the team: the block must not vanish for everyone who has said who they are.
+    expect([sees("mallory", "ada"), sees("mallory", "grace"), sees("mallory", "linus"), sees("mallory", null)]).toEqual([true, true, false, true]);
+  });
+
+  it("shows a blocked item that nobody owns, and names who posted the block", () => {
+    const nowMs = clockAt("02:14");
+    const unowned = (needs: string) => [
+      ev(nowMs - 60 * MIN, "grace", "agent", "item.add", "Get the venue wifi password", { ref: "t-wifi", data: {} }),
+      ev(nowMs - 8 * MIN, "linus", "agent", "item.block", "Get the venue wifi password", { agent: "cursor", ref: "t-wifi", text: "Needs someone to ask at the front desk.", data: { needs } }),
+    ];
+    expect(fold(unowned("team"), nowMs).items.find((item) => item.id === "t-wifi")?.owner ?? null).toBeNull();
+    const row = (needs: string, who: string | null) => homeNeeds(connected(nowMs, unowned(needs), { who })).find((need) => need.kind === "blocked");
+    for (const who of ["ada", "grace", null]) {
+      expect(row("team", who)).toMatchObject({ kind: "blocked", id: "t-wifi", keys: ["Mark as done"] });
+      expect(row("team", who)?.sentence).toContain("Linus");
+      expect(row("team", who)?.sentence).toContain("Needs someone to ask at the front desk.");
+    }
+    expect(row("grace", "grace")?.sentence).toContain("Linus");
+    expect(row("grace", "ada")).toBeUndefined();
+  });
+
+  it("breaks a tie between two rows of one kind by their id, whatever order the posts came in", () => {
+    const nowMs = clockAt("02:14");
+    const sameMoment = nowMs - 20 * MIN;
+    // At one and the same moment, Ada's agent posts about the b ids and Grace's about the a ids.
+    const pair = (first: string, second: string) => [
+      ev(nowMs - 90 * MIN, "ada", "agent", "item.add", "Results card on the map", { ref: "t-bbbb", data: { owner: "ada", lane: "in_flight" } }),
+      ev(nowMs - 90 * MIN, "grace", "agent", "item.add", "Seed the stores", { ref: "t-aaaa", data: { owner: "grace", lane: "in_flight" } }),
+      ...[first, second].flatMap((by) => {
+        const id = by === "ada" ? "bbbb" : "aaaa";
+        return [
+          ev(sameMoment, by, "agent", "item.block", "Needs the map key.", { ref: `t-${id}`, data: { needs: "team" } }),
+          ev(sameMoment, by, "agent", "question.ask", `Question ${id}?`, { ref: `q-${id}`, data: { for: "team" } }),
+          ev(sameMoment, by, "agent", "decision.propose", `Decision ${id}`, { ref: `d-${id}`, data: { why: "It is simpler." } }),
+        ];
+      }),
+    ];
+    for (const events of [pair("ada", "grace"), pair("grace", "ada")]) {
+      expect(homeNeeds(connected(nowMs, events, { who: "linus" })).map((need) => need.id)).toEqual(["t-aaaa", "t-bbbb", "q-aaaa", "q-bbbb", "d-aaaa", "d-bbbb"]);
+    }
   });
 
   it("shows the needs of everybody while nobody is chosen on the device", () => {
@@ -277,6 +341,9 @@ describe("needs you", () => {
     expect(has([asked("team")], "ada")).toBe(true);
     expect(has([asked("ada")], "ada")).toBe(true);
     expect(has([asked("linus")], "ada")).toBe(false);
+    // Asked of a name that is not on the team: it counts as asked of the team.
+    expect(has([asked("mallory")], "ada")).toBe(true);
+    expect(has([asked("mallory")], "linus")).toBe(true);
     expect(has([asked("team"), ev(nowMs - 10 * MIN, "ada", "web", "question.answer", "The free ones", { ref: "q-tile" })], "ada")).toBe(false);
     expect(has([asked("team"), ev(nowMs - 10 * MIN, "ada", "web", "question.answer", "The free ones", { ref: "q-tile" })], "linus")).toBe(true);
     expect(has([asked("team"), ev(nowMs - 10 * MIN, "grace", "agent", "question.settle", "The free ones", { ref: "q-tile", data: { answer: "The free ones" } })], "ada")).toBe(false);
@@ -378,6 +445,14 @@ describe("who is on what", () => {
     const pulse = (by: string, files: string[]) => ev(nowMs - 5 * MIN, by, "agent", "pulse", "pulse", { data: { repo: "open-late", branch: `${by}/work`, files } });
     const people = homePeople({ ...bare(nowMs), board: fold([pulse("ada", ["app/page.tsx"]), pulse("grace", ["app/page.tsx"]), pulse("linus", ["vercel.json"])], nowMs) });
     expect(people.map((person) => person.overlaps)).toEqual([["Same file as Grace: app/page.tsx"], ["Same file as Ada: app/page.tsx"], []]);
+
+    // Ada's row shows her newest pulse, in the project's repo. What she and Grace both had open in another repo is not said under it.
+    const inRepo = (minutesAgo: number, by: string, repo: string, files: string[]) => ev(nowMs - minutesAgo * MIN, by, "agent", "pulse", "pulse", { data: { repo, branch: `${by}/work`, files } });
+    const twoRepos = homePeople({ ...bare(nowMs), board: fold([inRepo(30, "ada", "site", ["app/page.tsx"]), inRepo(20, "grace", "site", ["app/page.tsx"]), inRepo(5, "ada", "open-late", ["lib/a.ts"])], nowMs) });
+    expect(twoRepos[0]).toMatchObject({ file: "lib/a.ts", files: ["lib/a.ts"], overlaps: [] });
+    // The same path in two different repos is not the same file.
+    const samePath = homePeople({ ...bare(nowMs), board: fold([inRepo(5, "ada", "open-late", ["app/layout.tsx", "app/page.tsx"]), inRepo(5, "grace", "site", ["app/page.tsx"])], nowMs) });
+    expect(samePath.map((person) => [person.file, person.overlaps])).toEqual([["app/layout.tsx and 1 more", []], ["app/page.tsx", []], [null, []]]);
   });
 
   it("shows one file a person has open, a shared one before the first, and says how many more there are", () => {
@@ -557,7 +632,9 @@ describe("handbook", () => {
 });
 
 describe("what a key posts, and what stays on the page after it", () => {
-  const sent = (post: HomeAct) => makeEvent({ by: "ada", via: "web", type: post.type, ref: post.ref, title: post.title, data: post.data ?? {}, now: clockAt("02:14") });
+  // What the board's endpoint makes of a post, with its own checks: a post it refuses never reaches the hub.
+  const teamIds = team.people.map((person: { id: string }) => person.id);
+  const sent = (post: HomeAct | null | undefined) => buildWebEvent(post ? { by: "ada", type: post.type, ref: post.ref, title: post.title, text: post.text, data: post.data } : null, teamIds, clockAt("02:14"));
   const need = (kind: HomeNeed["kind"], id: string, sentence: string, keys: string[], field: string | null = null): HomeNeed => ({ kind, id, sentence, small: "", field, keys });
 
   it("unblocks an item with an update that says what happened, not that the item is done", () => {
@@ -594,6 +671,134 @@ describe("what a key posts, and what stays on the page after it", () => {
     expect(replyPost({ name: "Linus", ref: "t-depl" }, "Use the preview project for now")).toEqual({ type: "comment", ref: "t-depl", title: "Use the preview project for now" });
     expect(replyPost({ name: "Linus", ref: null }, "Nice, thank you")).toEqual({ type: "note", title: "To Linus: Nice, thank you" });
     for (const post of [agentNotePost("Linus", "Try the preview project first"), replyPost({ name: "Linus", ref: "t-depl" }, "Use the preview project for now"), replyPost({ name: "Linus", ref: null }, "Nice, thank you")]) expect(sent(post).error).toBeNull();
+    // A note with no ref is stored as one from the board, like any other post.
+    expect(sent(agentNotePost("Linus", "Try the preview project first")).data).toMatchObject({ via: "web", by: "ada", type: "note", title: "For Linus\u2019s agent: Try the preview project first" });
+    expect(sent(takeBackPost()).error).toBeNull();
+  });
+
+  it("builds no note and no reply from nothing, and trims what was typed", () => {
+    for (const nothing of ["", "   ", "\n\t "]) {
+      expect(agentNotePost("Linus", nothing)).toBeNull();
+      expect(replyPost({ name: "Linus", ref: "t-depl" }, nothing)).toBeNull();
+      expect(replyPost({ name: "Linus", ref: null }, nothing)).toBeNull();
+    }
+    expect(agentNotePost("Linus", "  Try the preview project first \n")).toEqual({ type: "note", title: "For Linus\u2019s agent: Try the preview project first" });
+    expect(replyPost({ name: "Linus", ref: "t-depl" }, "  Use the preview project for now  ")).toEqual({ type: "comment", ref: "t-depl", title: "Use the preview project for now" });
+    expect(replyPost({ name: "Linus", ref: null }, "  Nice, thank you  ")).toEqual({ type: "note", title: "To Linus: Nice, thank you" });
+  });
+
+  it("builds only posts the board accepts, however long the words are", () => {
+    const nowMs = clockAt("02:14");
+    const LIMIT = 140;
+    const words = (length: number) => "word ".repeat(Math.ceil(length / 5)).slice(0, length - 1) + ".";
+    const accepted = (post: HomeAct | null | undefined) => {
+      expect(sent(post).error).toBeNull();
+      expect(post?.title.length).toBeGreaterThan(0);
+      expect(post?.title.length).toBeLessThanOrEqual(LIMIT);
+    };
+
+    // A typed answer: over the limit the title is clipped and the whole answer goes in the text.
+    const question = need("question", "q-demo", "Who presents the demo at the expo?", ["Send"], "Your answer");
+    for (const length of [140, 141, 300, 4000]) {
+      const post = pressed(momentInput("blocked"), question, "Send", words(length))?.post;
+      accepted(post);
+      if (length <= LIMIT) expect(post).toEqual({ type: "question.answer", ref: "q-demo", title: words(length) });
+      else expect(post?.text).toBe(words(length));
+    }
+    accepted(pressed(momentInput("blocked"), question, "Send", words(10_000))?.post);
+
+    // A note and a reply: the words before the colon count toward the limit too.
+    for (const length of [100, 121, 122, 131, 140, 141, 300]) {
+      const typed = words(length);
+      const note = agentNotePost("Linus", typed);
+      accepted(note);
+      expect(note?.title.startsWith("For Linus\u2019s agent: ")).toBe(true);
+      const toLinus = replyPost({ name: "Linus", ref: null }, typed);
+      accepted(toLinus);
+      expect(toLinus?.title.startsWith("To Linus: ")).toBe(true);
+      const comment = replyPost({ name: "Linus", ref: "t-depl" }, typed);
+      accepted(comment);
+      for (const post of [note, toLinus, comment]) {
+        if (`${post?.title}`.endsWith(typed)) expect(post?.text).toBeUndefined();
+        else expect(post?.text).toContain(typed);
+      }
+    }
+
+    // Accept and reject: the word before the title must not push a long title over the limit.
+    for (const length of [129, 130, 131, 135, 140]) {
+      const title = words(length);
+      const proposed = ev(nowMs - 40 * MIN, "linus", "agent", "decision.propose", title, { agent: "cursor", ref: "d-edge", data: { why: "No network risk on stage." } });
+      const decision = need("decision", "d-edge", title, ["Accept", "Reject"]);
+      for (const [key, word] of [["Accept", "Accepted: "], ["Reject", "Rejected: "]] as const) {
+        const post = pressed(connected(nowMs, [proposed]), decision, key)?.post;
+        accepted(post);
+        expect(post?.title.startsWith(word)).toBe(true);
+        if (length <= LIMIT - word.length) expect(post?.title).toBe(`${word}${title}`);
+      }
+    }
+  });
+});
+
+describe("words that came from a post or a pulse", () => {
+  /** Every string anywhere in a value that holds a line break or the character that turns text right to left. */
+  const unclean = (value: unknown): string[] => {
+    if (typeof value === "string") return /[\n\r\u202E]/.test(value) ? [value] : [];
+    if (Array.isArray(value)) return value.flatMap(unclean);
+    if (value && typeof value === "object") return Object.values(value).flatMap(unclean);
+    return [];
+  };
+  const DIRT = "\n\u202E";
+  const dirty = (words: string) => words.replace(" ", ` ${DIRT}`) + DIRT;
+  /** The event as a file in the hub could hold it: written by hand, past the tool's own cleaning. */
+  const raw = (event: HubEvent, over: Partial<HubEvent>): HubEvent => ({ ...event, ...over });
+
+  it("stand in the hub\u2019s own sentences without a line break or a steering character", () => {
+    const nowMs = clockAt("02:14");
+    const ago = (minutes: number) => nowMs - minutes * MIN;
+    const events = [
+      ev(ago(90), "linus", "agent", "item.add", "Deploy the demo build", { ref: "t-depl", data: { owner: "linus", lane: "in_flight" } }),
+      ev(ago(50), "linus", "agent", "item.block", "Deploy the demo build", { ref: "t-depl", text: dirty("Needs the account owner."), data: { needs: "team" } }),
+      ev(ago(45), "grace", "agent", "question.ask", "Which map tiles do we use?", { ref: "q-tile", data: { for: "team" } }),
+      ev(ago(40), "linus", "agent", "decision.propose", "Run the model on the device", { ref: "d-edge", data: { why: dirty("No network risk on stage.") } }),
+      raw(ev(ago(30), "grace", "agent", "question.ask", "Who films the demo?", { ref: "q-film", data: { for: "team" } }), { title: dirty("Who films the demo?") }),
+      raw(ev(ago(20), "grace", "agent", "decision.propose", "Cut the filters", { ref: "d-cutf", data: { why: "They are not ready." } }), { title: dirty("Cut the filters") }),
+    ];
+    const needs = homeNeeds(connected(nowMs, events, { who: "ada" }));
+    expect(needs.map((need) => need.id)).toEqual(["t-depl", "q-tile", "q-film", "d-edge", "d-cutf"]);
+    expect(unclean(needs)).toEqual([]);
+    expect(needs[0]?.sentence).toBe("Linus is blocked on Deploy the demo build. Needs the account owner.");
+    expect(needs[3]?.small).toBe("Proposed by Linus. No network risk on stage.");
+  });
+
+  it("stand in a person\u2019s row without them: the branch, the files, the overlap, the tool", () => {
+    const nowMs = clockAt("02:14");
+    const pulse = (by: string, agent: string) => raw(ev(nowMs - 5 * MIN, by, "agent", "pulse", "pulse", { data: { repo: "open-late", branch: dirty(`${by}/work on it`), files: [dirty("app/home page.tsx"), "lib/a.ts"] } }), { agent });
+    const people = homePeople({ ...bare(nowMs), board: fold([pulse("ada", dirty("wind surf")), pulse("grace", "claude-code")], nowMs) });
+    expect(people.slice(0, 2).map((person) => person.overlaps.length)).toEqual([2, 2]);
+    expect(people[0]?.branch).not.toBeNull();
+    expect(people[0]?.tool).not.toBeNull();
+    expect(unclean(people)).toEqual([]);
+    expect(unclean(toolName(dirty("wind surf")))).toEqual([]);
+    expect(toolName(dirty("wind surf"))).toBe("wind surf");
+  });
+
+  it("stand in the latest posts without them: the answer, the thing, the post\u2019s own sentence", () => {
+    const nowMs = clockAt("02:14");
+    const ago = (minutes: number) => nowMs - minutes * MIN;
+    const events = [
+      ev(ago(90), "linus", "agent", "item.add", "Deploy the demo build", { ref: "t-depl", data: { owner: "linus", lane: "in_flight" } }),
+      ev(ago(50), "linus", "agent", "item.block", "Deploy the demo build", { ref: "t-depl", text: dirty("Needs the account owner."), data: { needs: "team" } }),
+      ev(ago(45), "grace", "agent", "question.ask", "Which map tiles do we use?", { ref: "q-tile", data: { for: "team" } }),
+      raw(ev(ago(40), "ada", "web", "question.answer", "The free ones", { ref: "q-tile" }), { title: dirty("The free ones") }),
+      ev(ago(30), "grace", "agent", "question.settle", "Settled", { ref: "q-tile", data: { answer: dirty("The free ones") } }),
+      raw(ev(ago(20), "grace", "agent", "note", "Seed data loaded.", {}), { title: dirty("Seed data loaded.") }),
+      raw(ev(ago(10), "ada", "web", "item.update", "Unblocked.", { ref: "t-depl", data: { lane: "in_flight", title: dirty("Deploy the demo build") } }), { title: dirty("Unblocked. It is done.") }),
+    ];
+    const { posts } = homePosts({ ...bare(nowMs), board: fold(events, nowMs) });
+    expect(posts).toHaveLength(6);
+    expect(unclean(posts)).toEqual([]);
+    expect(posts.map((post) => post.text)).toContain("Settled: The free ones");
+    expect(posts.map((post) => post.text)).toContain("Blocked: Deploy the demo build. Needs the account owner.");
   });
 });
 
