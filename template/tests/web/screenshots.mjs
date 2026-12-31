@@ -42,6 +42,8 @@ try {
     for (const [label, viewport] of widths) {
       const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: 1 });
       if (who !== "none") await context.addInitScript((id) => window.localStorage.setItem("hub-who", id), who);
+      // The home page is built on the server for whoever the hub-who cookie names.
+      if (who !== "none") await context.addCookies([{ name: "hub-who", value: who, url: base }]);
       const page = await context.newPage();
       if (process.env.HUB_KEY) await page.goto(`${base}/unlock?key=${encodeURIComponent(process.env.HUB_KEY)}`, { waitUntil: "networkidle" });
       for (const [name, path] of pages) {
