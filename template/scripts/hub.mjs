@@ -1192,7 +1192,8 @@ export function renderStatus(options = {}) {
     for (const item of inLane.slice(0, limit)) {
       const bits = [item.owner ? `owner ${item.owner}` : 'unowned'];
       if (item.due) bits.push(`due ${formatWhen(item.due)}`);
-      if (lane === 'needs_human') bits.push(`needs ${item.needs}: ${clip(item.blocker ?? '', 70)}`);
+      // Only a block names who an item waits on; an item moved here by hand has nobody to name.
+      if (lane === 'needs_human' && item.needs) bits.push(`needs ${item.needs}: ${clip(item.blocker ?? '', 70)}`);
       else if (lane === 'in_flight') bits.push(`updated ${ago(item.updatedAt, now)}`);
       out.push(`  ${item.id} ${clip(item.title, 70)} (${bits.join(', ')})`);
     }

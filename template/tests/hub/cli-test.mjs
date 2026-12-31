@@ -223,6 +223,24 @@ test('status shows the submission deadline from hub.config.json when the playboo
   assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions due \(in /);
 });
 
+test('status names who an item waits on only when a block said so', async () => {
+  const added = await hub(cloneA, 'ada', ['add', 'Order the badges', '--why', 'the demo needs them']);
+  const id = added.stdout.match(/\bt-[a-z0-9]+/)?.[0];
+  assert.ok(id, added.stdout + added.stderr);
+  const lineFor = (text) => text.split('\n').find((line) => line.includes(id)) ?? '';
+
+  // Moved to the lane by hand: nobody was named, so status names nobody.
+  await hub(cloneA, 'ada', ['update', id, '--lane', 'needs_human']);
+  const moved = await hub(cloneA, 'ada', ['status']);
+  assert.match(lineFor(moved.stdout), /Order the badges/);
+  assert.doesNotMatch(lineFor(moved.stdout), /needs /);
+  assert.doesNotMatch(moved.stdout, /null/);
+
+  await hub(cloneA, 'ada', ['block', id, 'Waiting on the print shop', '--needs', 'grace']);
+  const blocked = await hub(cloneA, 'ada', ['status']);
+  assert.match(lineFor(blocked.stdout), /needs grace: Waiting on the print shop/);
+});
+
 test('a hub folder inside another repo never commits or pushes there', async () => {
   const outer = join(root, 'outer');
   mkdirSync(outer);

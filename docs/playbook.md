@@ -211,7 +211,7 @@ Agents decide almost everything themselves. A few things only a person can do:
 ./hub block t-k2p7 "Needs the sponsor API key in .env.local" --needs ada
 ```
 
-These show up under **Needs you** on the home page, by person. Answer from the board or the terminal (`./hub answer q-m4xz "Mine. Key is in the team password vault."`); the asker settles it with `./hub settle`.
+The question shows up under **Needs you** on the home page, for the person it was asked of. The blocked item sits in the board's **Needs a human** lane, with what it is waiting for. Answer from the board or the terminal (`./hub answer q-m4xz "Mine. Key is in the team password vault."`); the asker settles it with `./hub settle`.
 
 - **Accepting or rejecting a call on record**, if you want to. `./hub accept d-7hq2 --human` is optional and only a person may write it. Most teams never need it.
 
