@@ -58,6 +58,7 @@ function PersonRow({ input, person, focus }: { input: HomeInput; person: HomePer
                   {person.tool !== null && `, on ${person.tool}`}.
                 </p>
               )}
+              {focus === null && person.tool !== null && <p>On {person.tool}.</p>}
               {person.files.length > 1 &&
                 person.files.map((file) => (
                   <p key={file} className="code">

@@ -263,9 +263,21 @@ export function RunLines({ lines, takeBack }: { lines: string[]; takeBack: HomeA
 // ---------- the key that copies the line the clock asks an agent for ----------
 
 export function CopyLine({ line }: { line: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(line);
+      setSaid("Copied. Paste it into your agent.");
+    } catch {
+      setSaid(`Not copied. Tell your agent: ${line}`);
+    }
+  };
   return (
-    <button className="press" type="button" onClick={() => void navigator.clipboard?.writeText(line).catch(() => {})}>
-      Copy that line
-    </button>
+    <>
+      <button className="press" type="button" onClick={() => void copy()}>
+        Copy that line
+      </button>
+      <div role="status">{said !== null && <p className="said">{said}</p>}</div>
+    </>
   );
 }

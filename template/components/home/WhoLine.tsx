@@ -22,18 +22,39 @@ export interface WhoRow {
 export function WhoLine({ line, who, people }: { line: string; who: string | null; people: WhoRow[] }) {
   const { setWho, pickerOpen, setPickerOpen } = useHub();
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  const [asking, startTransition] = useTransition();
   const list = useRef<HTMLDetailsElement>(null);
   const secondLine = useRef<HTMLElement>(null);
+  // The key that asked for the list, and whether the focus still has to go back to it.
+  const askedBy = useRef<HTMLElement | null>(null);
+  const goBack = useRef(false);
 
   // A key pressed while nobody is chosen asks for this list: open it and bring it into view.
   useEffect(() => {
     if (!pickerOpen || !list.current) return;
+    askedBy.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     list.current.open = true;
     secondLine.current?.focus();
   }, [pickerOpen]);
 
+  /** Back to the key that asked for the list, if there is one and it is still there. */
+  const backToTheKey = (): boolean => {
+    const key = askedBy.current;
+    askedBy.current = null;
+    if (!key?.isConnected) return false;
+    key.focus();
+    return true;
+  };
+
+  // Once the page is built for the person chosen.
+  useEffect(() => {
+    if (asking || !goBack.current) return;
+    goBack.current = false;
+    backToTheKey();
+  }, [asking]);
+
   const choose = (id: string) => {
+    goBack.current = askedBy.current !== null;
     setWho(id);
     setPickerOpen(false);
     if (list.current) list.current.open = false;
@@ -45,12 +66,14 @@ export function WhoLine({ line, who, people }: { line: string; who: string | nul
     <details
       ref={list}
       onToggle={(event) => {
-        if (!event.currentTarget.open) setPickerOpen(false);
+        if (event.currentTarget.open) return;
+        setPickerOpen(false);
+        if (!goBack.current) askedBy.current = null;
       }}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !event.currentTarget.open) return;
         event.currentTarget.open = false;
-        secondLine.current?.focus();
+        if (!backToTheKey()) secondLine.current?.focus();
       }}
       onBlur={(event) => {
         // The focus went to something outside the list. With nothing named it only left the window, and the list stays.
