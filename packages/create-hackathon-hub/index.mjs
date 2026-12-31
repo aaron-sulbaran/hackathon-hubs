@@ -244,6 +244,20 @@ export async function main(argv = process.argv.slice(2)) {
     return setup.status || 1;
   }
 
+  // A dry run of setup printed a plan and created nothing outside this folder.
+  if (opts.setupArgs.includes("--dry-run")) {
+    console.log(
+      [
+        "",
+        "That was only the plan. There is no repo, no invite and no board yet.",
+        `The folder ${shown} is on your computer. To go ahead:`,
+        `  ${resume}`,
+        "Changed your mind? Delete the folder.",
+      ].join("\n"),
+    );
+    return 0;
+  }
+
   console.log(`\nYour hub is ready in ${shown}.\nNext: cd ${shown}, then send your team the message setup printed above.`);
   return 0;
 }

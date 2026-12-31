@@ -282,6 +282,30 @@ describe("git and setup", () => {
     assert.deepEqual(JSON.parse(readFileSync(join(target, "setup-argv.json"), "utf8")), []);
   });
 
+  test("after a full setup, says the hub is ready", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--yes"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`Your hub is ready in ${target}.`), result.stdout);
+  });
+
+  test("after a dry run of setup, says it was only the plan and how to go ahead", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--yes", "--dry-run"]);
+    assert.equal(result.status, 0, result.stderr);
+    // Setup did run, as a dry run.
+    assert.deepEqual(JSON.parse(readFileSync(join(target, "setup-argv.json"), "utf8")), ["--yes", "--dry-run"]);
+    assert.doesNotMatch(result.stdout, /Your hub is ready/);
+    assert.doesNotMatch(result.stdout, /the message setup printed/);
+    const ending = [
+      "That was only the plan. There is no repo, no invite and no board yet.",
+      `The folder ${target} is on your computer. To go ahead:`,
+      `  cd ${target} && ./hub setup`,
+      "Changed your mind? Delete the folder.",
+    ].join("\n");
+    assert.ok(result.stdout.trimEnd().endsWith(ending), result.stdout);
+  });
+
   test("when setup fails, says how to resume and exits non-zero", () => {
     const target = freshDir("hub");
     const result = run([target, "--template-dir", fixture, "--no-git", "--", "--fail"]);
