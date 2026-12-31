@@ -5,6 +5,7 @@ import { BottomTabs } from "@/components/Nav";
 import { Header } from "@/components/Header";
 import { HubProvider } from "@/components/HubContext";
 import { LiveRefresh } from "@/components/LiveRefresh";
+import { OldChrome, OldPageRoom } from "@/components/OldChrome";
 import { SESSION_COOKIE } from "@/lib/web/auth";
 import { sessionAllows } from "@/lib/web/gate";
 import { getHub } from "@/lib/web/get-hub";
@@ -36,9 +37,14 @@ export default async function HubLayout({ children }: { children: React.ReactNod
     <HubProvider people={people} writesOff={writesOff}>
       {/* Each person's color, by their place in team.json (lib/web/people.ts). */}
       <style>{accentCss(board.people.map((person) => person.id))}</style>
-      <Header eventName={config.event.name} />
-      <div className="pb-20 md:pb-8">{children}</div>
-      <BottomTabs />
+      {/* The home page has its own header and tabs; every other page keeps the old ones. */}
+      <OldChrome>
+        <Header eventName={config.event.name} />
+      </OldChrome>
+      <OldPageRoom>{children}</OldPageRoom>
+      <OldChrome>
+        <BottomTabs />
+      </OldChrome>
       <LiveRefresh />
     </HubProvider>
   );
