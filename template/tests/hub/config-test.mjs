@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -25,8 +25,15 @@ function withHub(overrides) {
   return { hub: { ...defaultConfig().hub, ...overrides } };
 }
 
+// Every scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+const scratchHubs = [];
+after(() => {
+  for (const hubDir of scratchHubs) rmSync(hubDir, { recursive: true, force: true });
+});
+
 function scratchHub(contents) {
   const hubDir = mkdtempSync(join(tmpdir(), "hub-config-"));
+  scratchHubs.push(hubDir);
   if (contents !== undefined) writeFileSync(join(hubDir, CONFIG_FILE), contents);
   return hubDir;
 }

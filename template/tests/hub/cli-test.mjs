@@ -1,9 +1,9 @@
 // CLI integration tests against a throwaway bare remote and clones. Run: node --test tests/hub/*-test.mjs
 // Set HUB_TEST_TMP to choose where the throwaway repos go (default: the OS temp folder).
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,11 @@ function eventFilesIn(clone) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((day) => readdirSync(join(dir, day)).map((file) => `${day}/${file}`));
 }
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });

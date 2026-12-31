@@ -1,10 +1,10 @@
 // What the tool prints about who sent a post, and how it keeps a post's own words from
 // passing as the tool's. A post from the board is checked for nothing but the board's link,
 // so every line that names its sender says so. Run: node --test tests/hub/*-test.mjs
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,11 @@ function lastLine(text) {
 function count(text, part) {
   return text.split(part).length - 1;
 }
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });

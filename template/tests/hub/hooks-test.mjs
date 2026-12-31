@@ -1,9 +1,9 @@
 // Git hooks for any agent: install, never overwrite a foreign hook, pre-push refuses bad identities.
 // Everything runs against a temp copy of the hub with a temp remote, never the real hub.
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,9 +26,15 @@ function ok(args, cwd, extraEnv) {
   return result.stdout.trim();
 }
 
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });
-  root = mkdtempSync(join(BASE_TMP, 'hub-hooks-'));
+  // The real path: a Mac's temp folder is a link (/var to /private/var), and the installer writes the real one into a hook.
+  root = realpathSync(mkdtempSync(join(BASE_TMP, 'hub-hooks-')));
   writeFileSync(join(root, 'empty-gitconfig'), '');
   env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: join(root, 'empty-gitconfig'), GIT_CONFIG_NOSYSTEM: '1', HUB_ME: 'grace', HUB_AGENT: 'test' };
   for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'HUB_DIR', 'HUB_VIA']) delete env[key];
