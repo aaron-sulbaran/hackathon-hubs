@@ -375,6 +375,8 @@ async function resolveTeam(ctx, interactive) {
   const ask = interactive && !opts.yes;
   let people = team.people ?? [];
   let changed = false;
+  // The shipped config names the sample's first person as owner. That name means nothing for a real team.
+  const ownerIsSample = looksLikeSampleTeam(team);
   if (opts.person?.length) {
     const entries = [];
     for (const spec of opts.person) {
@@ -418,7 +420,7 @@ async function resolveTeam(ctx, interactive) {
   }
 
   const ids = people.map((person) => person.id);
-  let owner = opts.owner ?? (ids.includes(ctx.config.hub.owner) ? ctx.config.hub.owner : ids[0]);
+  let owner = opts.owner ?? (!ownerIsSample && ids.includes(ctx.config.hub.owner) ? ctx.config.hub.owner : ids[0]);
   if (!ids.includes(owner)) throw new SetupError(`--owner "${owner}" is not on the team (${ids.join(", ")}).`);
   return { people, owner, changed: changed || owner !== ctx.config.hub.owner || !state.teamConfirmed };
 }

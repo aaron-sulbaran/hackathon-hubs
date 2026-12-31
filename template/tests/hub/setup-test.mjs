@@ -1041,6 +1041,22 @@ test("by hand, the invite list leaves out the owner", async () => {
   assert.match(result.stdout, /Invite by hand at https:\/\/github\.com\/ada-gh\/winter-build-hub\/settings\/access with write access: grace-gh, linus-gh\n/);
 });
 
+test("the first person is the owner, even when a later one has the sample owner's id", async () => {
+  const box = makeSandbox({ fakes: false, withHubCli: false });
+  writeFileSync(box.env.GIT_CONFIG_GLOBAL, `[url "${box.bare}"]\n\tinsteadOf = https://github.com/bo-gh/winter-build-hub.git\n`);
+  const people = ["--person", "name=Bo Stone;github=bo-gh", "--person", "name=Ada Wong;github=ada-gh"];
+  const result = await runSetup(box, ["--yes", "--timezone", "UTC", "--name", "Winter Build", ...people, "--repo", "bo-gh/winter-build-hub"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).hub.owner, "bo");
+  // The owner invites the others, so Ada is on the list and Bo is not.
+  assert.match(result.stdout, /with write access: ada-gh\n/);
+
+  // Once a real team is set, the owner stays who it is when someone is added in front of nobody.
+  const later = await runSetup(box, ["--yes", "--person", "name=Cy Reed;github=cy-gh"]);
+  assert.equal(later.code, 0, later.stderr);
+  assert.equal(JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).hub.owner, "bo");
+});
+
 test("a bad flag stops setup before anything is written", async () => {
   for (const [args, message] of [
     [["--yes", "--timezone", "Mars/Olympus", "--name", "X", ...PEOPLE], /not a time zone/],
