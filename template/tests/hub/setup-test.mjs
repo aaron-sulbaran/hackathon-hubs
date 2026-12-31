@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -463,8 +463,20 @@ function which(name) {
   return found.stdout.trim();
 }
 
+// Every folder the suite makes under the temp folder. They are removed when the suite ends, whether its
+// cases passed or failed, so no run leaves scratch hubs behind.
+const scratchFolders = [];
+function scratchFolder(prefix) {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  scratchFolders.push(folder);
+  return folder;
+}
+after(() => {
+  for (const folder of scratchFolders) rmSync(folder, { recursive: true, force: true });
+});
+
 function makeSandbox({ withHubCli = true, fakes = true } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "hub-setup-"));
+  const root = scratchFolder("hub-setup-");
   const hubDir = join(root, "hub");
   mkdirSync(join(hubDir, "docs"), { recursive: true });
   for (const path of ["lib", "scripts/setup.mjs", "scripts/setup", "docs/agent-prompt.template.md", "hub"]) {
@@ -1685,7 +1697,7 @@ test("on a terminal, setup prints the unlock link once, and --save-link also kee
 });
 
 test("a private write is 0600 under umask 000, narrows an older wide copy, and leaves no temp file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hub-private-"));
+  const dir = scratchFolder("hub-private-");
   const file = join(dir, ".hub-owner.local");
   const previous = process.umask(0);
   try {
