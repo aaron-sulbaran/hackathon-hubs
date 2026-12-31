@@ -10,6 +10,9 @@ import "./look.css";
 // Both faces are files in app/fonts/, under the SIL Open Font License, with
 // their notices in app/fonts/OFL.txt. next/font takes only values written out
 // in the call, so the range the files cover is spelled out in each.
+// While a file loads, Archivo is stood in for by next/font's scaled Arial, so the
+// big numbers and headings do not jump. Martian Mono gets no such stand-in: code
+// is never proportional, and the system's own monospace is nearly as wide.
 const archivo = localFont({
   src: "./fonts/archivo-latin.woff2",
   variable: "--font-archivo",
@@ -27,6 +30,7 @@ const martianMono = localFont({
   weight: "400",
   style: "normal",
   display: "swap",
+  adjustFontFallback: false,
   declarations: [
     { prop: "font-stretch", value: "75%" },
     { prop: "unicode-range", value: "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD" },
