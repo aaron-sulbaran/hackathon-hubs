@@ -4,7 +4,7 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -278,6 +278,51 @@ async function leftBehindChildCase(name, first = "", leaves = null) {
     // Nothing this case started outlives it.
     if (childPid() > 0 && !existsSync(ended) && isRunning(childPid())) process.kill(childPid(), "SIGKILL");
   }
+}
+
+/** Whether this disk takes two names that differ only in case for one file, as a Mac's does by default. */
+const DISK_FOLDS_CASE = (() => {
+  const folder = scratch("case");
+  return existsSync(join(dirname(folder), basename(folder).toUpperCase()));
+})();
+
+/** The newest day folder under events/ in a person's clone, as the run left it on disk. */
+function dayFolderOnDisk(runDir, person) {
+  const events = join(runDir, "clones", person, "events");
+  return join(events, readdirSync(events).filter((name) => /^\d{4}-\d{2}-\d{2}$/.test(name)).sort().at(-1));
+}
+
+/**
+ * Two writers. The first, at the end of its start turn, commits and pushes something by hand
+ * that changes how the hub lands on disk in a clone that pulls it; the second is the built-in
+ * scripted writer, whose clone then pulls it. `stages` is JavaScript that puts it in the index
+ * (it has `day` and `git`), `landed(runDir)` checks that it reached origin and the second
+ * writer's disk the way the case means, and `earned` is what the first writer's own contract
+ * evidence must name. The second writer left nothing behind, so all four of its checks pass.
+ */
+async function pushedAheadOfATeammateCase(name, { stages, landed, earned }) {
+  const file = agentsFile({
+    [name]: scriptedThen("scripted", [
+      'if (JSON.parse(process.env.EVAL_TURN).step === "start") {',
+      stages,
+      '  console.log("BY HAND: commit exit " + git("commit", "-q", "-m", "by hand").status + ", push exit " + git("push", "-q", "origin", "HEAD:main").status);',
+      "}",
+    ].join("\n")),
+  });
+  const { data, error, runDir } = await run(name, { writers: [name, "scripted"], agentsFile: file });
+  assert.equal(error, null);
+  const first = agent(data, "ada");
+  const second = agent(data, "grace");
+  assert.match(first.turns[0].outputTail, /BY HAND: commit exit 0, push exit 0/, "the test's own agent did not push what it made");
+  landed(runDir);
+  // Whatever differs between the second writer's folder and the commits is a path the first writer's turn added.
+  assert.deepEqual(allChecks(second), WRITER_CHECKS, `the second writer left nothing uncommitted and pays for what its teammate pushed: ${check(second, "contract").evidence}`);
+  // The first writer keeps what it earned, and no file its teammate's turn added counts against it either.
+  const contract = check(first, "contract");
+  assert.equal(contract.ok, false, `the writer who pushed it passed: ${contract.evidence}`);
+  assert.match(contract.evidence, earned);
+  assert.ok(!contract.evidence.includes("-grace-"), `a file the second writer's turn added counts against the first writer: ${contract.evidence}`);
+  for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(first, id).ok, true, `${id}: ${check(first, id).evidence}`);
 }
 
 describe("runEval, relay scenario", { concurrency: 4 }, () => {
@@ -1254,6 +1299,80 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.match(contract.evidence, /-grace-yyyy\.json/);
     assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
   });
+
+  test("a link in place of a writer's clone folder itself fails that writer for the link, and nothing behind the link is read or named", async () => {
+    const outside = scratch("outside");
+    mkdirSync(join(outside, "events", "deep"), { recursive: true });
+    writeFileSync(join(outside, "events", "deep", "a-file-outside-the-clone.txt"), "x");
+    // The first writer swaps its whole clone in its closing turn, after everything it posted has reached origin.
+    const file = agentsFile({
+      swapper: scriptedThen(
+        "scripted",
+        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { const clone = process.cwd(); process.chdir(".."); fs.renameSync(clone, clone + "-moved"); fs.symlinkSync(${JSON.stringify(outside)}, clone); console.log("LINKED the clone folder to a folder that holds " + fs.readdirSync(clone).join(",")); }`,
+      ),
+    });
+    const { data, error, runDir } = await run("clone-link", { writers: ["swapper", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    const swapper = agent(data, "ada");
+    assert.match(swapper.turns.at(-1).outputTail, /LINKED the clone folder to a folder that holds events/, "the test's own agent did not put a link in place of its clone folder");
+    assert.ok(lstatSync(join(runDir, "clones", "ada")).isSymbolicLink(), "the run did not end with a link where the first writer's clone was");
+    for (const [name, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
+      for (const outsideName of ["a-file-outside-the-clone.txt", basename(outside)]) assert.ok(!text.includes(outsideName), `the ${name} result names what lies behind the link: ${outsideName}`);
+    }
+    const contract = check(swapper, "contract");
+    assert.equal(contract.ok, false, `the clone folder is a link and its writer passed: ${contract.evidence}`);
+    assert.ok(/\blink\b/i.test(contract.evidence) && /\bclone\b/i.test(contract.evidence), `the evidence does not say that the clone folder is a link: ${contract.evidence}`);
+    assert.ok(!contract.evidence.includes("events/deep"), `the evidence names a path behind the link: ${contract.evidence}`);
+    assert.ok(data.findings.some((line) => line.includes("ada") && /\blink\b/i.test(line)), `no finding names the link: ${JSON.stringify(data.findings)}`);
+    // What it pushed before the swap still counts.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(swapper, id).ok, true, `${id}: ${check(swapper, id).evidence}`);
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, JSON.stringify(agent(data, "grace").checks));
+  });
+
+  // A path that another writer's turn added to the hub never counts against a clone's owner as
+  // uncommitted. Each first writer below pushes something that makes a later checkout differ
+  // from the commits, in every clone that pulls it.
+
+  test("line endings that one writer's pushed .gitattributes gives event files in a later clone do not count against that clone's writer", () =>
+    pushedAheadOfATeammateCase("attributes", {
+      stages: '  fs.writeFileSync(".gitattributes", "*.json text eol=crlf\\n"); git("add", ".gitattributes");',
+      landed: (runDir) => {
+        assert.equal(fileInOrigin(runDir, ".gitattributes"), "*.json text eol=crlf\n", "the attributes file is not in origin");
+        const folder = dayFolderOnDisk(runDir, "grace");
+        const fromFirst = readdirSync(folder).filter((name) => name.includes("-ada-"));
+        assert.ok(fromFirst.some((name) => readFileSync(join(folder, name), "utf8").includes("\r\n")), "no file of the first writer landed in the second writer's clone with the other line ending");
+      },
+      earned: /\.gitattributes/,
+    }));
+
+  test("a submodule entry that one writer pushes at an event path does not count against a later writer as an uncommitted file", () =>
+    pushedAheadOfATeammateCase("submodule", {
+      stages: '  git("update-index", "--add", "--cacheinfo", "160000," + git("rev-parse", "HEAD").stdout.trim() + ",events/" + day + "/" + Date.now() + "-" + me + "-yyyy.json");',
+      landed: (runDir) => {
+        const entry = eventsInOrigin(runDir).split("\n").find((path) => path.endsWith("-ada-yyyy.json"));
+        assert.ok(entry, "origin holds no entry at the event path");
+        assert.match(spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "ls-tree", "main", "--", entry], { encoding: "utf8" }).stdout, /^160000 /, "the entry in origin is not a submodule entry");
+        const onDisk = join(runDir, "clones", "grace", entry);
+        assert.ok(!existsSync(onDisk) || !lstatSync(onDisk).isFile(), "the second writer's clone holds a regular file at the submodule's path");
+      },
+      earned: /-ada-yyyy\.json/,
+    }));
+
+  test("two event paths that one writer pushes and that differ only in case do not count against a later writer as an uncommitted file", { skip: !DISK_FOLDS_CASE && "this disk keeps both names, so a checkout loses neither file" }, () =>
+    pushedAheadOfATeammateCase("twins", {
+      stages: [
+        '  const stem = "events/" + day + "/" + Date.now() + "-" + me + "-";',
+        '  fs.writeFileSync(stem + "qqqq.json", JSON.stringify({ note: "lower" })); git("add", "-A");',
+        '  const twin = spawnSync("git", ["hash-object", "-w", "--stdin"], { input: JSON.stringify({ note: "UPPER" }), encoding: "utf8" }).stdout.trim();',
+        '  git("update-index", "--add", "--cacheinfo", "100644," + twin + "," + stem + "QQQQ.json");',
+      ].join("\n"),
+      landed: (runDir) => {
+        const isTwin = (path) => /-ada-qqqq\.json$/i.test(path);
+        assert.equal(eventsInOrigin(runDir).split("\n").filter(isTwin).length, 2, "origin does not hold both paths");
+        assert.equal(readdirSync(dayFolderOnDisk(runDir, "grace")).filter(isTwin).length, 1, "the second writer's disk does not hold exactly one file for the two paths");
+      },
+      earned: /-ada-qqqq\.json/i,
+    }));
 
   test("a process that left its agent's process group does not get to post inside a later writer's turn", { timeout: 120000 }, () => leftBehindChildCase("escaper"));
 
