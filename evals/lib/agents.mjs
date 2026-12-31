@@ -8,7 +8,7 @@ const evalsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const scriptedAgentPath = join(evalsDir, "agents", "scripted.mjs");
 
 /**
- * @typedef {{ command: string[], writes: boolean, reads: string, timeoutSeconds: number }} AgentDef
+ * @typedef {{ command: string[], writes: boolean, reads: string, timeoutSeconds: number, outputFilter: string[], label: string | null }} AgentDef
  */
 
 /** @returns {Map<string, AgentDef>} */
@@ -21,6 +21,8 @@ export function builtinAgents() {
       writes: true,
       reads: "folder",
       timeoutSeconds: 600,
+      outputFilter: [],
+      label: null,
     });
   }
   agents.set("scripted-reader", {
@@ -28,6 +30,8 @@ export function builtinAgents() {
     writes: false,
     reads: "folder",
     timeoutSeconds: 600,
+    outputFilter: [],
+    label: null,
   });
   return agents;
 }
@@ -53,12 +57,29 @@ function normalizeAgent(name, raw) {
   if (reads !== "folder" && reads !== "output") {
     return { data: null, error: `agent "${name}" in the agents file has a bad reads value "${reads}"` };
   }
+  const outputFilter = raw.outputFilter === undefined ? [] : raw.outputFilter;
+  if (!Array.isArray(outputFilter) || outputFilter.some((entry) => typeof entry !== "string")) {
+    return { data: null, error: `agent "${name}" in the agents file has a bad outputFilter` };
+  }
+  for (const pattern of outputFilter) {
+    try {
+      new RegExp(pattern, "u");
+    } catch {
+      return { data: null, error: `agent "${name}" in the agents file has a bad outputFilter pattern` };
+    }
+  }
+  const label = raw.label === undefined ? null : raw.label;
+  if (label !== null && (typeof label !== "string" || !label.trim())) {
+    return { data: null, error: `agent "${name}" in the agents file has a bad label` };
+  }
   return {
     data: {
       command: raw.command.map(String),
       writes: raw.writes === undefined ? true : Boolean(raw.writes),
       reads,
       timeoutSeconds,
+      outputFilter: [...outputFilter],
+      label,
     },
     error: null,
   };
@@ -89,6 +110,21 @@ export function loadAgents(agentsFile) {
 }
 
 export const evalsFolder = evalsDir;
+
+/**
+ * Drop the lines of an agent's output that match any of its filter patterns.
+ * @param {string} output
+ * @param {string[]} patterns regular expressions as strings
+ * @returns {string}
+ */
+export function applyOutputFilter(output, patterns) {
+  if (!patterns?.length) return String(output ?? "");
+  const regexes = patterns.map((pattern) => new RegExp(pattern, "u"));
+  return String(output ?? "")
+    .split("\n")
+    .filter((line) => !regexes.some((regex) => regex.test(line)))
+    .join("\n");
+}
 
 /**
  * Fill the placeholders in a command in one pass per element, and expand a

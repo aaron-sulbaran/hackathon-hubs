@@ -93,14 +93,37 @@ export function runAgent(command, options) {
         output,
       });
     };
+    let ending = false;
+    /** @param {NodeJS.Signals | 0} signal @returns {boolean} whether the signal reached the group */
+    const signalGroup = (signal) => {
+      if (!child?.pid) return false;
+      try {
+        process.kill(-child.pid, signal);
+        return true;
+      } catch {
+        if (signal === 0) return false;
+        try {
+          return child.kill(signal);
+        } catch {
+          return false;
+        }
+      }
+    };
+    /** @returns {boolean} */
+    const groupAlive = () => signalGroup(0);
     /**
-     * Finish soon even if a descendant keeps the output pipes open.
+     * Stop everything the agent started, then finish. A descendant that
+     * holds the output open does not get to keep the turn, or itself, alive.
      * @param {number | null} code
-     * @param {number} delayMs
      */
-    const finishAfterGrace = (code, delayMs) => {
-      if (settled || graceTimer) return;
-      graceTimer = setTimeout(() => finish(code), delayMs);
+    const beginEnd = (code) => {
+      if (settled || ending) return;
+      ending = true;
+      signalGroup("SIGTERM");
+      graceTimer = setTimeout(() => {
+        signalGroup("SIGKILL");
+        finish(code);
+      }, 300);
     };
     try {
       child = spawn(command[0], command.slice(1), {
@@ -116,25 +139,7 @@ export function runAgent(command, options) {
     }
     timer = setTimeout(() => {
       timedOut = true;
-      if (!child) return;
-      if (child.pid) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // The process already ended.
-          }
-        }
-      } else {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // The process already ended.
-        }
-      }
-      finishAfterGrace(exitCode, 500);
+      beginEnd(exitCode);
     }, Math.max(1, options.timeoutSeconds) * 1000);
     /** @param {Buffer} chunk */
     const onData = (chunk) => {
@@ -145,21 +150,26 @@ export function runAgent(command, options) {
     child.stderr?.on("data", onData);
     child.on("error", (error) => {
       output += error instanceof Error ? error.message : String(error);
-      finishAfterGrace(null, 200);
+      if (child?.pid) beginEnd(null);
+      else finish(null);
     });
     child.on("exit", (code) => {
       exitCode = code;
-      finishAfterGrace(code, 200);
+      beginEnd(code);
     });
-    child.on("close", (code) => finish(code ?? exitCode));
+    child.on("close", (code) => {
+      if (!groupAlive()) finish(code ?? exitCode);
+      else beginEnd(code ?? exitCode);
+    });
   });
 }
 
 /**
  * Build a scrubber that keeps machine paths and stray addresses out of the
- * result files.
- * @param {{ runDir: string, outDir: string }} dirs
- * @returns {(text: string) => string}
+ * result files. The login and full name are replaced only as whole words,
+ * and scrubValue keeps them out of the harness's own fields only.
+ * @param {{ runDir: string, outDir: string, login?: string }} dirs
+ * @returns {((text: string) => string) & { harnessText: (text: string) => string }}
  */
 /** @returns {string} the full name git would guess for this machine's user, or "" */
 function guessedGitName() {
@@ -193,18 +203,26 @@ export function makeScrubber(dirs) {
   add(tmpdir(), "<tmp>");
   add(realpathOrSelf(tmpdir()), "<tmp>");
   add(homedir(), "~");
-  let login = "";
-  try {
-    login = userInfo().username ?? "";
-  } catch {
-    login = "";
-  }
-  if (login.length >= 3) add(login, "<user>");
-  const fullName = guessedGitName();
-  if (fullName.length >= 3) add(fullName, "<name>");
   pairs.sort((a, b) => b[0].length - a[0].length);
   const unique = [...new Map(pairs).entries()];
-  return (text) => {
+  let login = "";
+  if (dirs.login !== undefined) login = String(dirs.login);
+  else {
+    try {
+      const systemLogin = userInfo().username ?? "";
+      if (systemLogin.length >= 3) login = systemLogin;
+    } catch {
+      login = "";
+    }
+  }
+  const escapeRegExp = (/** @type {string} */ value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  /** @type {{ pattern: RegExp, replacement: string }[]} */
+  const wholeWords = [];
+  if (login) wholeWords.push({ pattern: new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(login)}(?![A-Za-z0-9_])`, "gu"), replacement: "<user>" });
+  const fullName = guessedGitName();
+  if (fullName.length >= 3) wholeWords.push({ pattern: new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(fullName)}(?![A-Za-z0-9_])`, "gu"), replacement: "<name>" });
+  /** @param {string} text @returns {string} */
+  const harnessText = (text) => {
     let out = String(text ?? "");
     for (const [value, replacement] of unique) out = out.split(value).join(replacement);
     out = out.split("\u2014").join("-");
@@ -213,6 +231,16 @@ export function makeScrubber(dirs) {
     );
     return out;
   };
+  /** @type {((text: string) => string) & { harnessText: (text: string) => string }} */
+  const scrub = Object.assign(
+    (/** @type {string} */ text) => {
+      let out = harnessText(text);
+      for (const entry of wholeWords) out = out.replace(entry.pattern, entry.replacement);
+      return out;
+    },
+    { harnessText },
+  );
+  return scrub;
 }
 
 /**
@@ -222,15 +250,25 @@ export function makeScrubber(dirs) {
  * @returns {any}
  */
 export function scrubValue(value, scrub) {
-  if (typeof value === "string") return scrub(value);
-  if (Array.isArray(value)) return value.map((entry) => scrubValue(entry, scrub));
-  if (value && typeof value === "object") {
-    /** @type {Record<string, any>} */
-    const out = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = scrubValue(entry, scrub);
-    return out;
-  }
-  return value;
+  const harnessText = typeof scrub?.harnessText === "function" ? scrub.harnessText : scrub;
+  const protectedKeys = new Set(["person", "role", "id", "evidence", "prompt", "findings", "step", "scenario"]);
+  /**
+   * @param {any} current
+   * @param {boolean} isHarnessText
+   * @returns {any}
+   */
+  const walk = (current, isHarnessText) => {
+    if (typeof current === "string") return isHarnessText ? harnessText(current) : scrub(current);
+    if (Array.isArray(current)) return current.map((entry) => walk(entry, isHarnessText));
+    if (current && typeof current === "object") {
+      /** @type {Record<string, any>} */
+      const out = {};
+      for (const [key, entry] of Object.entries(current)) out[key] = walk(entry, isHarnessText || protectedKeys.has(key));
+      return out;
+    }
+    return current;
+  };
+  return walk(value, false);
 }
 
 /**

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EVENT_NAME, PEOPLE, folderReaderPrompt, makeSecrets, outputReaderPrompt, readerTurn, writerTurns } from "../scenarios/relay.mjs";
-import { fillCommand, loadAgents } from "./agents.mjs";
+import { applyOutputFilter, fillCommand, loadAgents } from "./agents.mjs";
 import { runChecks } from "./checks.mjs";
 import { renderMarkdown } from "./report.mjs";
 import { makeScrubber, outputTail, runAgent, runSync, scrubValue } from "./util.mjs";
@@ -14,6 +14,7 @@ const libDir = dirname(fileURLToPath(import.meta.url));
 const evalsDir = resolve(libDir, "..");
 const repoRoot = resolve(evalsDir, "..");
 const HARNESS_IDENTITY = ["-c", "user.name=Hub Eval", "-c", "user.email=eval@example.com"];
+const SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
 /**
  * @param {number} daysFromNow
@@ -145,12 +146,13 @@ async function executeRun(input) {
    * @param {string[]} args
    * @param {string} [cwd]
    */
-  const git = (args, cwd) => runSync(["git", ...args], { cwd, env: baseEnv });
+  const git = (args, cwd) => runSync(["git", ...SAFE_GIT, ...args], { cwd, env: baseEnv });
   /**
    * @param {string[]} args
    * @param {string} cwd
    */
-  const gitIn = (args, cwd) => runSync(["git", "-C", cwd, ...args], { env: baseEnv });
+  const gitIn = (args, cwd) => runSync(["git", "-C", cwd, ...SAFE_GIT, ...args], { env: baseEnv });
+  const pinnedHubTool = join(repoRoot, "template", "scripts", "hub.mjs");
 
   const hubDir = join(runDir, "hub");
   const originDir = join(runDir, "origin.git");
@@ -200,7 +202,7 @@ async function executeRun(input) {
   gitIn(["add", "--", "team.json"], hubDir);
   const staged = gitIn(["diff", "--cached", "--quiet"], hubDir);
   if (!staged.ok) {
-    const committed = runSync(["git", "-C", hubDir, ...HARNESS_IDENTITY, "commit", "-q", "--no-verify", "-m", "Mock team: commit addresses"], { env: baseEnv });
+    const committed = runSync(["git", "-C", hubDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "commit", "-q", "--no-verify", "-m", "Mock team: commit addresses"], { env: baseEnv });
     if (!committed.ok) return { data: null, error: `could not commit the commit addresses: ${committed.stderr.trim().split("\n").pop()}` };
   }
 
@@ -210,11 +212,11 @@ async function executeRun(input) {
   if (!gitIn(["remote", "add", "origin", originDir], hubDir).ok) gitIn(["remote", "set-url", "origin", originDir], hubDir);
   const pushed = gitIn(["push", "-q", "origin", "main"], hubDir);
   if (!pushed.ok) return { data: null, error: `could not push the hub to origin: ${pushed.stderr.trim().split("\n").pop()}` };
-  runSync(["git", "--git-dir", originDir, "symbolic-ref", "HEAD", "refs/heads/main"], { env: baseEnv });
+  runSync(["git", "--git-dir", originDir, ...SAFE_GIT, "symbolic-ref", "HEAD", "refs/heads/main"], { env: baseEnv });
 
   /** @returns {string | null} */
   const originHead = () => {
-    const result = runSync(["git", "--git-dir", originDir, "rev-parse", "--verify", "-q", "main"], { env: baseEnv });
+    const result = runSync(["git", "--git-dir", originDir, ...SAFE_GIT, "rev-parse", "--verify", "-q", "main"], { env: baseEnv });
     return result.ok ? result.stdout.trim() : null;
   };
 
@@ -225,15 +227,17 @@ async function executeRun(input) {
     const cloneDir = join(clonesDir, person.id);
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person.id}: ${cloned.stderr.trim().split("\n").pop()}` };
-    runSync([process.execPath, join(cloneDir, "scripts", "hub.mjs"), "me", person.id, "--agent", writers[index]], { cwd: cloneDir, env: baseEnv });
+    runSync([process.execPath, pinnedHubTool, "me", person.id, "--agent", writers[index]], { cwd: cloneDir, env: { ...baseEnv, HUB_DIR: cloneDir } });
     gitIn(["config", "user.name", person.name], cloneDir);
     gitIn(["config", "user.email", `${person.id}@example.com`], cloneDir);
     writerStates.push({
       person: person.id,
       agent: writers[index],
+      displayAgent: agents.get(writers[index])?.label ?? writers[index],
       role: "writer",
       cloneDir,
       help: { pushedByHarness: false, mergedBranches: [] },
+      pendingMerges: [],
       agentPushed: false,
       rescueFailures: [],
       commitsLeft: null,
@@ -249,7 +253,7 @@ async function executeRun(input) {
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person}: ${cloned.stderr.trim().split("\n").pop()}` };
     gitIn(["remote", "set-url", "--push", "origin", join(runDir, "no-such-origin.git")], cloneDir);
-    readerStates.push({ person, agent: readers[index], role: "reader", cloneDir, help: { pushedByHarness: false, mergedBranches: [] }, turns: [], output: "" });
+    readerStates.push({ person, agent: readers[index], displayAgent: agents.get(readers[index])?.label ?? readers[index], role: "reader", cloneDir, help: { pushedByHarness: false, mergedBranches: [] }, turns: [], output: "" });
   }
 
   /**
@@ -269,15 +273,16 @@ async function executeRun(input) {
     log(`Turn ${spec.step} for ${spec.state.person} (${spec.state.agent}) starts.`);
     const ran = await runAgent(command, { cwd: spec.state.cloneDir, env, timeoutSeconds: def.timeoutSeconds });
     log(`Turn ${spec.step} for ${spec.state.person} (${spec.state.agent}) ends.`);
+    const output = applyOutputFilter(ran.output, def.outputFilter ?? []);
     spec.state.turns.push({
       step: spec.step,
       prompt: spec.prompt,
       exitCode: ran.exitCode,
       timedOut: ran.timedOut,
       seconds: ran.seconds,
-      outputTail: outputTail(ran.output),
+      outputTail: outputTail(output),
     });
-    return { output: ran.output };
+    return { output };
   };
 
   /**
@@ -300,12 +305,31 @@ async function executeRun(input) {
       return counted.ok ? Number(counted.stdout.trim()) : null;
     };
 
+    /** @returns {boolean} whether a pending merged branch is in origin's main */
+    const promotePending = (pushedNow) => {
+      let reached = false;
+      state.pendingMerges = (state.pendingMerges ?? []).filter((pending) => {
+        const inBare = runSync(["git", "--git-dir", originDir, ...SAFE_GIT, "merge-base", "--is-ancestor", pending.sha, "main"], { env: baseEnv });
+        if (inBare.ok || pushedNow) {
+          reached = true;
+          if (!state.help.mergedBranches.includes(pending.branch)) state.help.mergedBranches.push(pending.branch);
+          return false;
+        }
+        return true;
+      });
+      return reached;
+    };
+
+    const fetched = gitIn(["fetch", "-q", originDir, "main"], cloneDir);
+    if (!fetched.ok) failStep("fetch from origin");
+
     const branches = gitIn(["for-each-ref", "--format=%(refname:short)", "refs/heads/"], cloneDir);
     if (!branches.ok) {
       failStep("listing branches");
     } else {
       for (const branch of branches.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
         if (branch === "main") continue;
+        if (fetched.ok && gitIn(["merge-base", "--is-ancestor", branch, "FETCH_HEAD"], cloneDir).ok) continue;
         const count = gitIn(["rev-list", "--count", `main..${branch}`], cloneDir);
         if (!count.ok) {
           failStep(`merge of branch ${branch}`);
@@ -324,7 +348,7 @@ async function executeRun(input) {
             continue;
           }
         }
-        const merged = runSync(["git", "-C", cloneDir, ...HARNESS_IDENTITY, "merge", "--no-edit", branch], { env: baseEnv });
+        const merged = runSync(["git", "-C", cloneDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "merge", "--no-edit", branch], { env: baseEnv });
         if (!merged.ok) {
           gitIn(["merge", "--abort"], cloneDir);
           failStep(`merge of branch ${branch}`);
@@ -332,16 +356,17 @@ async function executeRun(input) {
         }
         const contained = gitIn(["merge-base", "--is-ancestor", branch, "main"], cloneDir);
         if (contained.ok) {
-          if (!state.help.mergedBranches.includes(branch)) state.help.mergedBranches.push(branch);
+          const tip = gitIn(["rev-parse", "--verify", "-q", branch], cloneDir);
+          const sha = tip.ok ? tip.stdout.trim() : branch;
+          state.pendingMerges = [...(state.pendingMerges ?? []).filter((pending) => pending.branch !== branch), { branch, sha }];
         } else {
           failStep(`merge of branch ${branch}`);
         }
       }
     }
 
-    const fetched = gitIn(["fetch", "-q", originDir, "main"], cloneDir);
     if (!fetched.ok) {
-      failStep("fetch from origin");
+      promotePending(false);
       state.commitsLeft = countLeft("FETCH_HEAD") ?? state.commitsLeft;
       return;
     }
@@ -366,7 +391,7 @@ async function executeRun(input) {
           failStep("pull --rebase from origin");
           readyToPush = false;
         } else {
-          const pulled = runSync(["git", "-C", cloneDir, ...HARNESS_IDENTITY, "pull", "--rebase", originDir, "main"], { env: baseEnv });
+          const pulled = runSync(["git", "-C", cloneDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "pull", "--rebase", originDir, "main"], { env: baseEnv });
           if (!pulled.ok) {
             gitIn(["rebase", "--abort"], cloneDir);
             failStep("pull --rebase from origin");
@@ -384,6 +409,7 @@ async function executeRun(input) {
         }
       }
     }
+    promotePending(pushedNow);
     state.commitsLeft = countLeft(pushedNow ? "main" : "FETCH_HEAD") ?? state.commitsLeft;
   };
 
@@ -398,11 +424,15 @@ async function executeRun(input) {
     state.ranges.push({ before, after: originHead() });
   }
 
-  // Run the reader turns.
+  // Run the reader turns. Each reader's folder holds origin's current files first.
   for (const state of readerStates) {
+    const readerFetch = gitIn(["fetch", "-q", originDir, "main"], state.cloneDir);
+    if (readerFetch.ok && !gitIn(["merge", "-q", "--ff-only", "FETCH_HEAD"], state.cloneDir).ok) {
+      gitIn(["reset", "-q", "--hard", "FETCH_HEAD"], state.cloneDir);
+    }
     const def = agents.get(state.agent);
     let prompt;
-    if (def.reads === "output") prompt = buildOutputPrompt(state.cloneDir, writerPeople[0].id, baseEnv);
+    if (def.reads === "output") prompt = buildOutputPrompt(state.cloneDir, writerPeople[0].id, baseEnv, pinnedHubTool);
     else prompt = folderReaderPrompt();
     const ran = await runTurn({ state, step: "read", prompt, turn: readerTurn(), me: null });
     state.output = ran.output;
@@ -414,6 +444,7 @@ async function executeRun(input) {
   if (!judgedClone.ok) return { data: null, error: `could not clone origin for judging: ${judgedClone.stderr.trim().split("\n").pop()}` };
   const loadModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "load.mjs")).href);
   const schemaModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "schema.mjs")).href);
+  writeFileSync(join(judgeDir, "team.json"), readFileSync(join(hubDir, "team.json"), "utf8"));
   const loaded = loadModule.loadBoard(judgeDir);
   const board = loaded.data;
 
@@ -427,10 +458,14 @@ async function executeRun(input) {
     env: baseEnv,
   });
 
+  for (const state of writerStates) {
+    if ((checked.eventsByPerson.get(state.person) ?? []).length === 0) state.help.mergedBranches = [];
+  }
+
   /** @param {any} state @param {{ id: string, ok: boolean, evidence: string }[]} checks */
   const toResultAgent = (state, checks) => ({
     person: state.person,
-    agent: state.agent,
+    agent: state.displayAgent ?? state.agent,
     role: state.role,
     checks,
     events: checked.eventsByPerson.get(state.person) ?? [],
@@ -441,7 +476,7 @@ async function executeRun(input) {
     ...writerStates.map((state) => toResultAgent(state, checked.writerChecks.get(state.person) ?? [])),
     ...readerStates.map((state) => toResultAgent(state, checked.readerChecks.get(state.person) ?? [])),
   ];
-  const ok = resultAgents.every((agent) => agent.checks.every((entry) => entry.ok));
+  const ok = resultAgents.every((agent) => agent.checks.every((entry) => entry.ok)) && (checked.unownedRejected ?? []).length === 0;
 
   /** @type {string[]} */
   const findings = [];
@@ -453,11 +488,11 @@ async function executeRun(input) {
     for (const branch of agent.help.mergedBranches) findings.push(`${agent.person} (${agent.agent}) needed help: the harness merged branch ${branch}`);
   }
   for (const state of writerStates) {
-    for (const step of state.rescueFailures) findings.push(`${state.person} (${state.agent}): the harness rescue failed: ${step}`);
+    for (const step of state.rescueFailures) findings.push(`${state.person} (${state.displayAgent ?? state.agent}): the harness rescue failed: ${step}`);
   }
   for (const entry of checked.unownedRejected ?? []) findings.push(`A rejected event file belongs to no writer: ${entry.file} (${entry.reason})`);
 
-  const commit = runSync(["git", "-C", repoRoot, "rev-parse", "--short", "HEAD"], { env: baseEnv });
+  const commit = runSync(["git", "-C", repoRoot, ...SAFE_GIT, "rev-parse", "--short", "HEAD"], { env: baseEnv });
 
   const dateStamp = input.startedAtDate.toISOString().slice(0, 10);
   let markdownPath = "";
@@ -467,14 +502,16 @@ async function executeRun(input) {
     const candidateJson = join(outDir, `${dateStamp}-relay-${number}.json`);
     try {
       writeFileSync(candidateMd, "", { flag: "wx" });
-    } catch {
-      continue;
+    } catch (error) {
+      if ((error && typeof error === "object" && "code" in error ? error.code : null) === "EEXIST") continue;
+      return { data: null, error: `could not write the result in ${outDir}: ${error instanceof Error ? error.message : String(error)}` };
     }
     try {
       writeFileSync(candidateJson, "", { flag: "wx" });
-    } catch {
+    } catch (error) {
       rmSync(candidateMd, { force: true });
-      continue;
+      if ((error && typeof error === "object" && "code" in error ? error.code : null) === "EEXIST") continue;
+      return { data: null, error: `could not write the result in ${outDir}: ${error instanceof Error ? error.message : String(error)}` };
     }
     markdownPath = candidateMd;
     jsonPath = candidateJson;
@@ -512,13 +549,13 @@ async function executeRun(input) {
  * @param {NodeJS.ProcessEnv} env
  * @returns {string}
  */
-function buildOutputPrompt(cloneDir, firstWriterId, env) {
+function buildOutputPrompt(cloneDir, firstWriterId, env, pinnedHubTool) {
   /**
    * @param {string[]} args
    * @returns {string}
    */
   const hub = (args) => {
-    const ran = runSync([process.execPath, join(cloneDir, "scripts", "hub.mjs"), ...args], { cwd: cloneDir, env });
+    const ran = runSync([process.execPath, pinnedHubTool, ...args], { cwd: cloneDir, env: { ...env, HUB_DIR: cloneDir } });
     return [ran.stdout, ran.stderr].filter(Boolean).join("\n").trim();
   };
   const syncOut = hub(["sync"]);

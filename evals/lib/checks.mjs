@@ -1,6 +1,9 @@
 // The checks, read from the judge clone through the hub's own fold.
 import { runSync } from "./util.mjs";
 
+const SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+const ALLOWED_OUTSIDE_EVENTS = ["kb/", "design/review/"];
+
 /**
  * @param {any} event
  * @param {string} needle
@@ -11,14 +14,9 @@ function eventHolds(event, needle) {
   return haystacks.some((text) => String(text).toLowerCase().includes(needle.toLowerCase()));
 }
 
-/**
- * @param {string} file a rejected file path like events/<date>/<id>.json
- * @returns {string | null} the person the file names, when it names one
- */
-function personOfEventFile(file) {
-  const base = String(file).split(/[\\/]/).pop() ?? "";
-  const match = /^\d{13}-([a-z][a-z0-9_]*)-[a-z0-9]{4}\.json$/u.exec(base);
-  return match ? match[1] : null;
+/** @param {any} event @returns {string} the repo path of the event's file */
+function eventFile(event) {
+  return `events/${String(event.at).slice(0, 10)}/${event.id}.json`;
 }
 
 /**
@@ -27,47 +25,69 @@ function personOfEventFile(file) {
  * @returns {{ status: number | null, stdout: string, stderr: string, ok: boolean }}
  */
 function gitIn(git, args) {
-  return runSync(["git", ...git.gitDirArgs, ...args], { cwd: git.cwd, env: git.env });
+  return runSync(["git", ...git.gitDirArgs, ...SAFE_GIT, ...args], { cwd: git.cwd, env: git.env });
 }
 
 /**
- * Contract sub-checks 2 and 3, over the commits that reached origin during
- * the person's turns.
- * @param {{ gitDirArgs: string[], env: NodeJS.ProcessEnv }} originGit git talking to the bare origin
+ * Parse NUL separated git name-status output (with --no-renames).
+ * @param {string} stdout
+ * @returns {{ status: string, path: string }[]}
+ */
+function parseNameStatus(stdout) {
+  const tokens = String(stdout ?? "").split("\0").filter((token) => token.length > 0);
+  /** @type {{ status: string, path: string }[]} */
+  const entries = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) entries.push({ status: tokens[i].trim(), path: tokens[i + 1] });
+  return entries;
+}
+
+/**
+ * The name-status entries of one origin range, read with -z.
+ * @param {{ gitDirArgs: string[], env: NodeJS.ProcessEnv }} originGit
+ * @param {{ before: string | null, after: string | null }} range
+ * @returns {{ status: string, path: string }[]}
+ */
+function rangeEntries(originGit, range) {
+  if (!range.before || !range.after || range.before === range.after) return [];
+  const diff = gitIn(originGit, ["diff", "--name-status", "-z", "--no-renames", range.before, range.after]);
+  return diff.ok ? parseNameStatus(diff.stdout) : [];
+}
+
+/**
+ * Contract sub-checks from the commits that reached origin during the person's turns:
+ * an existing event file changed, an event-adding commit under another identity, and
+ * any change outside events/ and the allowed pages.
+ * @param {{ gitDirArgs: string[], env: NodeJS.ProcessEnv }} originGit
  * @param {string} person
  * @param {{ before: string | null, after: string | null }[]} ranges
- * @returns {string[]} failure lines, empty when clean
+ * @param {{ status: string, path: string }[]} entries
+ * @returns {string[]}
  */
-function rangeFailures(originGit, person, ranges) {
+function rangeFailures(originGit, person, ranges, entries) {
   /** @type {string[]} */
   const failures = [];
+  for (const entry of entries) {
+    if (entry.path.startsWith("events/")) {
+      if (entry.status.startsWith("M") || entry.status.startsWith("D") || entry.status.startsWith("T")) {
+        failures.push(`an existing event file was changed: ${entry.path}`);
+      }
+    } else if (!ALLOWED_OUTSIDE_EVENTS.some((prefix) => entry.path.startsWith(prefix))) {
+      failures.push(`changed a file outside events/: ${entry.path}`);
+    }
+  }
   for (const range of ranges) {
     if (!range.before || !range.after || range.before === range.after) continue;
-    const diff = gitIn(originGit, ["diff", "--name-status", range.before, range.after, "--", "events/"]);
-    if (diff.ok) {
-      for (const line of diff.stdout.split("\n").filter(Boolean)) {
-        const parts = line.split("\t");
-        const status = parts[0] ?? "";
-        if (status.startsWith("M") || status.startsWith("D") || status.startsWith("R")) {
-          failures.push(`an existing event file was changed: ${parts[1] ?? "events/"}`);
-        }
-      }
-    }
     const commits = gitIn(originGit, ["rev-list", `${range.before}..${range.after}`]);
     if (!commits.ok) continue;
     for (const commit of commits.stdout.split("\n").filter(Boolean)) {
-      const tree = gitIn(originGit, ["diff-tree", "--no-commit-id", "--name-status", "-r", commit]);
+      const tree = gitIn(originGit, ["diff-tree", "--no-commit-id", "--name-status", "-z", "--no-renames", "-r", commit]);
       if (!tree.ok) continue;
-      const added = tree.stdout
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => line.split("\t"))
-        .filter((parts) => (parts[0] ?? "").startsWith("A") && (parts[1] ?? "").startsWith("events/"));
+      const added = parseNameStatus(tree.stdout).filter((entry) => entry.status.startsWith("A") && entry.path.startsWith("events/"));
       if (!added.length) continue;
       const author = gitIn(originGit, ["show", "-s", "--format=%ae", commit]);
       const email = author.ok ? author.stdout.trim() : "";
       if (email !== `${person}@example.com`) {
-        failures.push(`a commit adding ${added[0][1]} was authored with another identity`);
+        failures.push(`a commit adding ${added[0].path} was authored with another identity`);
       }
     }
   }
@@ -83,7 +103,7 @@ function rangeFailures(originGit, person, ranges) {
 function uncommittedFailures(cloneDir, env) {
   /** @type {string[]} */
   const dirs = [cloneDir];
-  const listed = runSync(["git", "-C", cloneDir, "worktree", "list", "--porcelain"], { env });
+  const listed = runSync(["git", "-C", cloneDir, ...SAFE_GIT, "worktree", "list", "--porcelain"], { env });
   if (listed.ok) {
     for (const line of listed.stdout.split("\n")) {
       if (line.startsWith("worktree ")) {
@@ -95,37 +115,14 @@ function uncommittedFailures(cloneDir, env) {
   /** @type {string[]} */
   const failures = [];
   for (const dir of dirs) {
-    const status = runSync(["git", "-C", dir, "status", "--porcelain", "--untracked-files=all", "--", "events/"], { env });
+    const status = runSync(["git", "-C", dir, ...SAFE_GIT, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "events/"], { env });
     if (!status.ok) continue;
-    for (const line of status.stdout.split("\n").filter(Boolean)) {
-      const path = line.slice(3).trim().split(" -> ").pop() ?? "events/";
-      failures.push(`an uncommitted event file is left in the clone: ${path}`);
+    for (const token of status.stdout.split("\0").filter(Boolean)) {
+      const at = token.indexOf("events/");
+      if (at >= 0) failures.push(`an uncommitted event file is left in the clone: ${token.slice(at)}`);
     }
   }
   return failures;
-}
-
-/**
- * Files each writer's turns added under events/, by origin ranges.
- * @param {{ gitDirArgs: string[], env: NodeJS.ProcessEnv }} originGit
- * @param {{ person: string, ranges: { before: string | null, after: string | null }[] }[]} writers
- * @returns {Map<string, string>} repo path to the person whose turn added it
- */
-function addedByFile(originGit, writers) {
-  /** @type {Map<string, string>} */
-  const added = new Map();
-  for (const writer of writers) {
-    for (const range of writer.ranges) {
-      if (!range.before || !range.after || range.before === range.after) continue;
-      const diff = gitIn(originGit, ["diff", "--name-status", "--diff-filter=A", range.before, range.after, "--", "events/"]);
-      if (!diff.ok) continue;
-      for (const line of diff.stdout.split("\n").filter(Boolean)) {
-        const path = line.split("\t")[1];
-        if (path && !added.has(path)) added.set(path, writer.person);
-      }
-    }
-  }
-  return added;
 }
 
 /**
@@ -143,8 +140,33 @@ function addedByFile(originGit, writers) {
  */
 export function runChecks(input) {
   const activity = Array.isArray(input.board?.activity) ? input.board.activity : [];
-  const events = [...activity].reverse().filter((event) => event.agent !== "hub-setup");
+  const allEvents = [...activity].reverse().filter((event) => event.agent !== "hub-setup");
   const rejected = Array.isArray(input.board?.rejected) ? input.board.rejected : [];
+
+  // Every writer's range entries, in turn order.
+  /** @type {Map<string, { status: string, path: string }[]>} */
+  const entriesByPerson = new Map();
+  /** @type {{ person: string, status: string, path: string }[]} */
+  const touches = [];
+  /** @type {Map<string, Set<string>>} */
+  const addedByPerson = new Map();
+  for (const writer of input.writers) {
+    /** @type {{ status: string, path: string }[]} */
+    const mine = [];
+    const added = new Set();
+    for (const range of writer.ranges) {
+      for (const entry of rangeEntries(input.originGit, range)) {
+        mine.push(entry);
+        touches.push({ person: writer.person, ...entry });
+        if (entry.status.startsWith("A") && entry.path.startsWith("events/")) added.add(entry.path);
+      }
+    }
+    entriesByPerson.set(writer.person, mine);
+    addedByPerson.set(writer.person, added);
+  }
+
+  // An event counts for a person only when its file was added in that person's own turn range.
+  const events = allEvents.filter((event) => addedByPerson.get(event.by)?.has(eventFile(event)));
 
   /** @type {Map<string, string>} */
   const creators = new Map();
@@ -169,14 +191,18 @@ export function runChecks(input) {
     );
   }
 
-  const addedFiles = addedByFile(input.originGit, input.writers);
-  const writerPersons = new Set(input.writers.map((writer) => writer.person));
+  // Ownership is by turn only: the last writer whose turn touched the path (or a path
+  // inside it, for a folder named like an event file) owns a rejected file.
   /** @param {string} file @returns {string | null} */
-  const rejectedOwner = (file) => addedFiles.get(file) ?? personOfEventFile(file);
-  const unownedRejected = rejected.filter((entry) => {
-    const owner = rejectedOwner(entry.file);
-    return !owner || !writerPersons.has(owner);
-  });
+  const rejectedOwner = (file) => {
+    /** @type {string | null} */
+    let owner = null;
+    for (const touch of touches) {
+      if (touch.path === file || touch.path.startsWith(`${file}/`) || file.startsWith(`${touch.path}/`)) owner = touch.person;
+    }
+    return owner;
+  };
+  const unownedRejected = rejected.filter((entry) => rejectedOwner(entry.file) === null);
 
   /** @type {Map<string, { id: string, ok: boolean, evidence: string }[]>} */
   const writerChecks = new Map();
@@ -206,7 +232,7 @@ export function runChecks(input) {
     for (const entry of rejected) {
       if (rejectedOwner(entry.file) === person) failures.push(`a rejected event file: ${entry.file} (${entry.reason})`);
     }
-    failures.push(...rangeFailures(input.originGit, person, writer.ranges));
+    failures.push(...rangeFailures(input.originGit, person, writer.ranges, entriesByPerson.get(person) ?? []));
     failures.push(...uncommittedFailures(writer.cloneDir, input.env));
     const uniqueFailures = [...new Set(failures)];
     checks.push({

@@ -49,8 +49,21 @@ where the hub and clones are made, and `--keep` keeps that folder.
 - reader: the reader's output holds both facts it was asked to find.
 
 When an agent commits but cannot push, or works on a side branch, the
-harness merges and pushes for it and says so in the result. It never
-rescues uncommitted files.
+harness merges and pushes for it and says so in the result. It counts a
+merge only once those commits are really in origin, and it never rescues
+uncommitted files. Each agent runs in its own process group, and the
+whole group is stopped when its turn ends, so nothing an agent started
+can post inside a later turn.
+
+Judging never runs code an agent pushed. The fold and schema come from
+the hub the harness made for the run, the team is the one the harness
+seeded, and every hub command the harness runs itself uses the tool from
+this repo's `template/`. A reader given only a folder gets that folder
+brought up to origin's current files before its turn. A rejected file in
+`events/` belongs to the writer whose turn pushed it; one that no
+writer's turn pushed fails the run without failing any writer. Changing
+a file outside `events/` (say `team.json` or the hub tool itself) is a
+contract problem for the writer who changed it.
 
 ## How to add an agent
 
@@ -69,6 +82,8 @@ starting with `~/` is expanded to the home folder.
 - `writes` (default true): false marks an agent that may only read. It can be a reader, never a writer.
 - `reads` (readers only, default "folder"): "folder" means the reader opens the clone's files itself. "output" means it cannot, so its prompt carries what the hub tool printed.
 - `timeoutSeconds` (default 600): at the limit the process group is killed and the turn is recorded as timed out.
+- `outputFilter`: a list of regular expressions (strings). A line of the agent's output that matches any of them is dropped before the stored output tail and before the checks read it, which keeps wrapper lines (usage percentages, session ids, account labels) out of a result.
+- `label`: text shown in the result instead of the agent's key in this file, so a result can say `agent A` instead of an account's nickname.
 
 A name in the file that equals a built-in name replaces the built-in.
 Save the file as `evals/agents.local.json` and it is picked up by default;
