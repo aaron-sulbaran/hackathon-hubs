@@ -7,6 +7,8 @@
 
 /* The left column has what the page is about. What is marked "right" stands beside it. */
 .hub.deep .grid > .right { float: right; clear: right; width: 46.15%; }
+/* A line closes the two columns, so the line between them does not end in mid-air on a short page. */
+.hub.deep .grid:last-child { border-bottom: 1px solid var(--line); }
 
 /* A drawn part, cut out of the flat strip: an outlet with a person's plug, or with three cords. */
 .hub.deep .part { width: 38px; height: 38px; margin-top: 1px; overflow: visible; }
@@ -35,6 +37,8 @@
 .hub.deep .whose a { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 0 14px; padding: 11px 0; min-height: 50px; text-decoration: none; }
 @media (hover: hover) { .hub.deep .whose a:hover b { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; } }
 .hub.deep .whose a[aria-current] b { color: var(--live); }
+/* Beside the posts the names stay in view while the posts scroll. A list taller than the window scrolls on its own. */
+@media (min-width: 981px) { .hub.deep .grid > .whose { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; } }
 .hub.deep .grid > .main { padding-top: 0; }
 .hub.deep .main > .day { padding-top: 26px; }
 .hub.deep .main > .day + .day { margin-top: 26px; border-top: 1px solid var(--line); }

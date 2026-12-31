@@ -1,22 +1,14 @@
 import Link from "next/link";
 import { oneLine } from "@/lib/hub/schema.mjs";
-import { ALL_POSTS, homePosts, NO_POSTS, type HomeInput, type HomePost } from "@/lib/web/home";
+import { ALL_POSTS, NO_POSTS, type HomeInput, type HomePost } from "@/lib/web/home";
 import type { HubEvent } from "@/lib/web/types";
 import { NoteForm } from "./Keys";
 
 // "Latest posts": the newest six, each a row that opens to the rest of the post
-// and a reply. Whatever a post says is its author's text and is shown as text.
+// and a reply, and under them the link to the page of all posts, where the older
+// ones are. Whatever a post says is its author's text and is shown as text.
 // There is no reply under your own posts or your agent's: to your own agent you
 // speak in its chat, and a form here would promise that it acts on the note.
-
-/** The posts that come after the last one shown, in the same words, from the same function, and whether there are more after those. */
-function postsAfter(input: HomeInput, last: HomePost | undefined): ReturnType<typeof homePosts> {
-  const none = { posts: [], older: false };
-  if (!last) return none;
-  const place = input.board.activity.findIndex((event) => event.id === last.id);
-  if (place < 0) return none;
-  return homePosts({ ...input, board: { ...input.board, activity: input.board.activity.slice(place + 1) } });
-}
 
 export function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undefined; who: string | null }) {
   const branch = event?.data.branch;
@@ -47,9 +39,8 @@ export function PostRow({ post, event, who }: { post: HomePost; event: HubEvent 
   );
 }
 
-export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePost[]; older: boolean }) {
+export function Posts({ input, posts }: { input: HomeInput; posts: HomePost[] }) {
   const eventOf = new Map(input.board.activity.map((event) => [event.id, event]));
-  const rest = postsAfter(input, older ? posts[posts.length - 1] : undefined);
   return (
     <section id="posts" aria-labelledby="h-posts">
       <h2 id="h-posts">Latest posts</h2>
@@ -63,20 +54,10 @@ export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePo
           </li>
         )}
       </ul>
-      {older && (
-        <details>
-          <summary className="plain">Show older</summary>
-          <ul className="rows">
-            {rest.posts.map((post) => (
-              <PostRow key={post.id} post={post} event={eventOf.get(post.id)} who={input.who} />
-            ))}
-          </ul>
-          {rest.older && (
-            <Link className="plain" href={ALL_POSTS.href}>
-              {ALL_POSTS.label}
-            </Link>
-          )}
-        </details>
+      {posts.length > 0 && (
+        <Link className="plain" href={ALL_POSTS.href}>
+          {ALL_POSTS.label}
+        </Link>
       )}
     </section>
   );

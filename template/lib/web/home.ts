@@ -609,7 +609,7 @@ export interface HomePost {
 
 /** The plain link under "Who is on what": every item, whoever has it. */
 export const ALL_WORK = { label: "All work", href: "/board" };
-/** The plain link after the older posts, when there are more than the page shows. */
+/** The plain link under the latest posts, when there is at least one: every post, whoever posted it. */
 export const ALL_POSTS = { label: "All posts", href: "/posts" };
 
 /** What stands in the list when there is no post. */

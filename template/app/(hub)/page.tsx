@@ -33,7 +33,7 @@ export default async function HomePage() {
   const clock = homeClock(input);
   const needs = homeNeeds(input);
   const people = homePeople(input);
-  const { posts, older } = homePosts(input);
+  const { posts } = homePosts(input);
   const schedule = homeSchedule(input);
   const handbook = homeHandbook(pages);
   const line = headerLine(input);
@@ -50,7 +50,7 @@ export default async function HomePage() {
           <div className={beforeTheStart ? "grid early" : "grid"}>
             <Needs input={input} needs={needs} error={error} configError={configError} writesOff={writesOff} />
             <Work input={input} people={people} />
-            <Posts input={input} posts={posts} older={older} />
+            <Posts input={input} posts={posts} />
             <Schedule rows={schedule.rows} empty={schedule.empty} whole={leadsToWholeSchedule(input)} />
           </div>
           <Handbook rows={handbook} />
