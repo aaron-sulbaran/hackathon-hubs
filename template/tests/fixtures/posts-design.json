@@ -36,6 +36,8 @@
 {"inside":["@media (max-width: 980px)"],"parts":[".hub.deep .whose b"],"declarations":{"text-decoration":"underline","text-underline-offset":"4px","text-decoration-color":"var(--quiet)","text-decoration-thickness":"1px","font-weight":"500"}},
 {"inside":["@media (max-width: 980px)"],"parts":[".hub.deep .whose a[aria-current] b"],"declarations":{"font-weight":"700","text-decoration":"none"}},
 {"inside":["@media (max-width: 760px)"],"parts":[".hub.deep .main > .day"],"declarations":{"padding-top":"18px"}},
-{"inside":["@media (max-width: 760px)"],"parts":[".hub.deep .main > .day + .day"],"declarations":{"margin-top":"18px"}}
+{"inside":["@media (max-width: 760px)"],"parts":[".hub.deep .main > .day + .day"],"declarations":{"margin-top":"18px"}},
+{"inside":["@media (min-width: 981px)"],"parts":[".hub.deep .grid > .whose"],"declarations":{"position":"sticky","top":"0","max-height":"100vh","overflow-y":"auto"}},
+{"inside":[],"parts":[".hub.deep .grid:last-child"],"declarations":{"border-bottom":"1px solid var(--line)"}}
 ]
 }

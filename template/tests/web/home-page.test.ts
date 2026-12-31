@@ -133,7 +133,7 @@ describe("the home page's markup", () => {
 
   it("says the page's fixed words as the design wrote them", () => {
     const source = pageSource();
-    for (const words of ["Needs you", "Who is on what", "Latest posts", "Schedule", "Handbook", "Parts of the hub", "Take it back", "Show older", "Open the page", "All pages", "Copy that line"]) expect(source).toContain(words);
+    for (const words of ["Needs you", "Who is on what", "Latest posts", "Schedule", "Handbook", "Parts of the hub", "Take it back", "Open the page", "All pages", "Copy that line"]) expect(source).toContain(words);
     for (const tab of ["Work", "Posts"]) expect(source).toMatch(new RegExp(`["'>]\\s*${tab}\\s*["'<]`));
   });
 
@@ -177,6 +177,13 @@ describe("the home page's markup", () => {
     // Every item and every post are one click away: the items on the board page, the posts on a page of their own.
     for (const link of ["ALL_WORK", "ALL_POSTS"]) expect(source).toMatch(new RegExp(`href=\\{${link}\\.href\\}`));
     expect(exists("app/(hub)/posts/page.tsx")).toBe(true);
+    // "All posts" stands under the latest posts as plainly as the other three links, with no press before it.
+    // Without a post there is nothing to lead to, so there is no link.
+    const latestPosts = read("components/home/Posts.tsx");
+    expect(latestPosts).toMatch(/\{posts\.length > 0 && \(\s*<Link className="plain" href=\{ALL_POSTS\.href\}>\s*\{ALL_POSTS\.label\}\s*<\/Link>\s*\)\}/);
+    // The second six that "Show older" opened are gone from this page: the older posts are on the page of all posts.
+    for (const gone of ["Show older", "postsAfter"]) expect(source).not.toContain(gone);
+    expect(read("app/(hub)/page.tsx")).not.toMatch(/older=\{/);
     expect(source).not.toContain("Whole schedule");
     for (const words of ["No schedule yet", "Nothing left on the schedule", "Not filled in yet"]) expect(source).not.toContain(words);
     // What a person's row and a post open to: every file, the tool, what the post was about.
