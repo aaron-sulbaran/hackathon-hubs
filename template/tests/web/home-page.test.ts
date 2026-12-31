@@ -219,7 +219,7 @@ describe("the home page's markup", () => {
 });
 
 describe("the sample moments", () => {
-  it("have one that fills the page: six people, long words, a path of 60 characters, four rows that need Ada", () => {
+  it("have one that fills the page: six people, long words, a path of 60 characters, five rows that need Ada", () => {
     expect(MOMENTS).toEqual(["empty", "connecting", "blocked", "last-hours", "submitted", "closed", "full"]);
     const moment = homeMoment("full");
     expect(moment.who).toBe("ada");
@@ -232,7 +232,7 @@ describe("the sample moments", () => {
     const blocked = board.items.filter((item: { lane: string; owner: string }) => item.lane === "needs_human" && item.owner !== "ada");
     const questions = board.questions.filter((question: { status: string }) => question.status !== "settled");
     const decisions = board.decisions.filter((decision: { status: string }) => decision.status === "proposed");
-    expect([blocked.length, questions.length, decisions.length]).toEqual([2, 1, 1]);
+    expect([blocked.length, questions.length, decisions.length]).toEqual([2, 2, 1]);
     expect(Math.max(...board.items.map((item: { title: string }) => item.title.length))).toBeGreaterThan(80);
     for (const name of MOMENTS.slice(0, 6)) expect(homeMoment(name).team.people).toHaveLength(3);
   });
