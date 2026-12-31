@@ -375,8 +375,10 @@ async function resolveTeam(ctx, interactive) {
   const ask = interactive && !opts.yes;
   let people = team.people ?? [];
   let changed = false;
-  // The shipped config names one of the sample people as owner. Once they are replaced, that name means nothing.
-  const sampleIds = looksLikeSampleTeam(team) ? people.map((person) => person.id) : [];
+  // The shipped config names the first sample person as owner. Once the sample people are replaced, that name
+  // means nothing; any other id in the config is somebody's choice. A team that a run has confirmed is never
+  // the sample, whatever its names look like.
+  const sampleOwner = !state.teamConfirmed && looksLikeSampleTeam(team) ? people[0]?.id : undefined;
   let sampleReplaced = false;
   if (opts.person?.length) {
     const entries = [];
@@ -424,7 +426,7 @@ async function resolveTeam(ctx, interactive) {
 
   const ids = people.map((person) => person.id);
   const configured = ctx.config.hub.owner;
-  const leftover = sampleReplaced && sampleIds.includes(configured);
+  const leftover = sampleReplaced && sampleOwner !== undefined && configured === sampleOwner;
   let owner = opts.owner ?? (!leftover && ids.includes(configured) ? configured : ids[0]);
   if (!ids.includes(owner)) throw new SetupError(`--owner "${owner}" is not on the team (${ids.join(", ")}).`);
   return { people, owner, changed: changed || owner !== ctx.config.hub.owner || !state.teamConfirmed };

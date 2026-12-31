@@ -1068,6 +1068,11 @@ test("an owner somebody chose is kept: with --owner on a rerun, and one written 
   const again = await runSetup(tried, []);
   assert.equal(again.code, 0, `${again.stdout}\n${again.stderr}`);
   assert.equal(ownerOf(tried), "cy");
+  // Naming the same people again, without --owner, does not undo the choice: a team a run has confirmed is
+  // not the sample, whatever its names look like.
+  const named = await runSetup(tried, ["--yes", "--person", "name=Bo Example", "--person", "name=Cy Example"]);
+  assert.equal(named.code, 0, `${named.stdout}\n${named.stderr}`);
+  assert.equal(ownerOf(tried), "cy");
 
   // The checklist's by-hand path: the owner put their id in the config before setup replaced the sample people.
   const byHand = makeSandbox({ fakes: false, withHubCli: false });
@@ -1078,6 +1083,18 @@ test("an owner somebody chose is kept: with --owner on a rerun, and one written 
   const run = await runSetup(byHand, ["--yes", "--timezone", "UTC", "--name", "Winter Build", "--person", "name=Al Reed;github=al-gh", "--person", "name=Bo Stone;github=bo-gh"]);
   assert.equal(run.code, 0, run.stderr);
   assert.equal(ownerOf(byHand), "bo");
+
+  // The same by hand, with an id that one of the sample people also has. Only the sample's own owner, the first
+  // sample person, is a leftover; any other id in the config is somebody's choice.
+  const sameId = makeSandbox({ fakes: false, withHubCli: false });
+  const sameIdConfigPath = join(sameId.hubDir, "hub.config.json");
+  const sameIdConfig = JSON.parse(readFileSync(sameIdConfigPath, "utf8"));
+  assert.equal(sameIdConfig.hub.owner, "ada", "the shipped config names the first sample person");
+  sameIdConfig.hub.owner = "grace";
+  writeFileSync(sameIdConfigPath, `${JSON.stringify(sameIdConfig, null, 2)}\n`);
+  const chosen = await runSetup(sameId, ["--yes", "--timezone", "UTC", "--name", "Winter Build", "--person", "name=Al Reed;github=al-gh", "--person", "name=Grace Hopper;github=grace-gh"]);
+  assert.equal(chosen.code, 0, chosen.stderr);
+  assert.equal(ownerOf(sameId), "grace");
 });
 
 test("a bad flag stops setup before anything is written", async () => {
