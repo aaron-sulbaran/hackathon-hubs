@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeEvent, validateEvent, eventRelPath, newRefId, clip, oneLine, refKind, LANES, TITLE_MAX, HUMAN_ONLY_TYPES } from '../lib/hub/schema.mjs';
+import { makeEvent, validateEvent, eventRelPath, newRefId, clip, oneLine, refKind, LANES, TITLE_MAX, HUMAN_ONLY_TYPES, STEERING_CLASS } from '../lib/hub/schema.mjs';
 import { loadBoard, loadTeam } from '../lib/hub/load.mjs';
 import { CONFIG_FILE, configOrDefault, loadConfig } from '../lib/hub/config.mjs';
 import { checkIdentity, creditReport, renderCredit, gatherPulse, findPr, parsePrFlag, pullAdvice, prAdvice, overlapLines, topFolders, identityProblem, cleanGitEnv } from './team-git.mjs';
@@ -670,6 +670,9 @@ function fromLabel(name, via) {
   return printed(name);
 }
 
+const STEERING = new RegExp(`[${STEERING_CLASS}]`, 'gu');
+const UNSAFE_IN_JSON = new RegExp(`[\\u007F-\\u009F\\u2028\\u2029${STEERING_CLASS}]`, 'gu');
+
 /**
  * JSON with every character that could end a line for some reader, steer a terminal, or
  * reverse the reading order written as its escape, so a post's data cannot write a line
@@ -677,7 +680,10 @@ function fromLabel(name, via) {
  * @param {any} value @param {number} [space]
  */
 function safeJson(value, space) {
-  return JSON.stringify(value, null, space).replace(/[\u007F-\u009F\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069]/gu, (character) => `\\u${character.codePointAt(0).toString(16).padStart(4, '0')}`);
+  // One escape per UTF-16 unit, so a character past U+FFFF comes back whole when the line is parsed.
+  const escaped = (/** @type {string} */ character) =>
+    Array.from({ length: character.length }, (_, index) => `\\u${character.charCodeAt(index).toString(16).padStart(4, '0')}`).join('');
+  return JSON.stringify(value, null, space).replace(UNSAFE_IN_JSON, escaped);
 }
 
 /**
@@ -690,7 +696,7 @@ function safeJson(value, space) {
 function fencedText(text, indent, limit) {
   const lines = String(text).split(/\n|\u0085|\u2028|\u2029/);
   const shown = limit ? lines.slice(0, limit) : lines;
-  return shown.map((line) => `${indent}| ${line.replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069]/gu, '').replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')}`).join('\n');
+  return shown.map((line) => `${indent}| ${line.replace(STEERING, '').replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')}`).join('\n');
 }
 
 // ---------- write path ----------
@@ -1340,17 +1346,19 @@ COMMANDS.show = {
     for (const [field, value] of Object.entries(object)) {
       if (skip.has(field) || value === null || value === undefined || (Array.isArray(value) && !value.length) || value === '') continue;
       const shown =
-        field === 'askedBy'
-          ? fromLabel(value, object.askedVia)
-          : field === 'proposedBy'
-            ? fromLabel(value, object.proposedVia)
-            : Array.isArray(value)
-              ? value.map((entry) => `\n    - ${printed(entry)}`).join('')
-              : field.endsWith('At') || field === 'due'
-                ? `${formatWhen(value)} (${printed(value)})`
-                : typeof value === 'boolean'
-                  ? String(value)
-                  : printed(value);
+        field === 'createdBy' || field === 'addedBy'
+          ? fromLabel(value, object.history?.[0]?.via)
+          : field === 'askedBy'
+            ? fromLabel(value, object.askedVia)
+            : field === 'proposedBy'
+              ? fromLabel(value, object.proposedVia)
+              : Array.isArray(value)
+                ? value.map((entry) => `\n    - ${printed(entry)}`).join('')
+                : field.endsWith('At') || field === 'due'
+                  ? `${formatWhen(value)} (${printed(value)})`
+                  : typeof value === 'boolean'
+                    ? String(value)
+                    : printed(value);
       out.push(`  ${field}: ${shown}`);
     }
     if (typeof object.text === 'string' && object.text) out.push(`  text:\n${fencedText(object.text, '    ')}`);
@@ -1418,7 +1426,7 @@ COMMANDS.claim = {
       if (!rival) return null;
       return `${id} was ${rival.type === 'item.done' ? 'finished' : 'claimed'} by ${printed(rival.by)} while you were claiming it, so your claim was withdrawn and nothing was pushed. Pick something else, or ask them: ${HUB} ask "Can I take ${id}?" --for ${printed(rival.by)}`;
     };
-    const result = postEvent({ type: 'item.claim', ref: id, title: object.title, text: args.text ? String(lastValue(args.text)) : undefined, data, flags: args, guard, successLine: (ref) => `${ref} claimed by ${me}: "${printed(object.title)}"` });
+    const result = postEvent({ type: 'item.claim', ref: id, title: printed(object.title) || id, text: args.text ? String(lastValue(args.text)) : undefined, data, flags: args, guard, successLine: (ref) => `${ref} claimed by ${me}: "${printed(object.title)}"` });
     if (result.pushed) reportLostClaim(id, me);
   },
 };

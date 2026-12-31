@@ -135,7 +135,7 @@ foldEvents(events, team) => {
 }
 ```
 
-`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected. A `title` is kept on one line: every run of whitespace and control characters in it becomes one space.
+`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected. A `title` is kept on one line: every run of whitespace and control characters in it becomes one space. Direction marks, zero width characters, the byte order mark and tag characters are removed. A `title` that is empty after that is rejected as missing.
 
 Fold details (additive; the shapes above are the minimum):
 

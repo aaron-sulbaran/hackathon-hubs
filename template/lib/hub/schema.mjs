@@ -91,6 +91,14 @@ export function eventRelPath(event) {
 }
 
 /**
+ * Characters that change how a line is drawn without taking any room in it: direction marks,
+ * zero width characters, the byte order mark and the tag block. Written as the inside of a
+ * character class, for a pattern with the u flag.
+ */
+export const STEERING_CLASS = '\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\u{E0000}-\\u{E007F}';
+const STEERING = new RegExp(`[${STEERING_CLASS}]`, 'gu');
+
+/**
  * One line of a value: every run of whitespace and control characters becomes one space,
  * then the ends are trimmed. Direction marks and zero width characters are removed, since
  * they can reverse or hide the tail of a line. A value that is not a string or a number
@@ -100,7 +108,7 @@ export function eventRelPath(event) {
 export function oneLine(value) {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
   return String(value)
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069]/gu, '')
+    .replace(STEERING, '')
     .replace(/[\s\u0000-\u001F\u007F-\u009F\u2028\u2029]+/gu, ' ')
     .trim();
 }
