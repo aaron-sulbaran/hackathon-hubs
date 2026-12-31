@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -42,12 +42,18 @@ function writeFixture(dir) {
     "shots/home.png": "png\n",
     "debug.log": "log\n",
     "hub":"#!/bin/sh\nexec node scripts/hub.mjs \"$@\"\n",
-    // Records how it was called, and fails on demand so the resume path is testable.
+    // Records how it was called, and ends on demand the ways the real setup can: a failure, a no,
+    // a yes it could not get, steps left by hand. Like the real one, it reports how it ended in
+    // the file HUB_SETUP_REPORT names; --no-report stands for a setup too old to do that.
     "scripts/setup.mjs": [
       'import { writeFileSync } from "node:fs";',
+      'const given = (flag) => process.argv.includes(flag);',
       'writeFileSync("setup-argv.json", JSON.stringify(process.argv.slice(2)));',
       'writeFileSync("setup-env.json", JSON.stringify({ HUB_KEY: process.env.HUB_KEY ?? null }));',
-      'if (process.argv.includes("--fail")) process.exit(3);',
+      'if (given("--fail")) process.exit(3);',
+      'if (given("--decline")) { console.log("  Nothing was created and nobody was invited."); process.exit(4); }',
+      'if (given("--needs-yes")) { console.log("Setup needs a yes before it creates anything."); process.exit(5); }',
+      'if (process.env.HUB_SETUP_REPORT && !given("--no-report")) writeFileSync(process.env.HUB_SETUP_REPORT, JSON.stringify({ byHand: given("--by-hand") ? ["github", "board"] : [] }));',
       "",
     ].join("\n"),
   };
@@ -309,6 +315,50 @@ describe("git and setup", () => {
       assert.doesNotMatch(result.stdout, /only the plan/, flags.join(" "));
       assert.ok(result.stdout.trimEnd().endsWith(`Next: cd ${shellPath(target)} && ./hub setup`), result.stdout);
     }
+  });
+
+  test("when setup left steps by hand, the ending says they are still the person's", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--yes", "--by-hand"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /Your hub is ready/);
+    const ending = [
+      `The folder ${shellPath(target)} is set up. The steps marked "By hand" above are still yours.`,
+      `When they are done: cd ${shellPath(target)} && ./hub setup`,
+    ].join("\n");
+    assert.ok(result.stdout.trimEnd().endsWith(ending), result.stdout);
+    // The report is the scaffolder's own business: nothing of it stays in the new hub.
+    assert.deepEqual(readdirSync(target).filter((name) => /report/i.test(name)), []);
+  });
+
+  test("when setup cannot say how it ended, the ending promises nothing", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--yes", "--no-report"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /Your hub is ready/);
+    const ending = [
+      `Setup has finished in ${shellPath(target)}. If it marked a step "By hand" above, do that step first.`,
+      `Next: cd ${shellPath(target)}, then send your team the message setup printed above.`,
+    ].join("\n");
+    assert.ok(result.stdout.trimEnd().endsWith(ending), result.stdout);
+  });
+
+  test("after a no, the scaffolder adds nothing of its own and exits 0", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--decline"]);
+    assert.equal(result.status, 0, result.stderr);
+    // Setup has already said what a no means; its words are the last ones.
+    assert.ok(result.stdout.trimEnd().endsWith("Nothing was created and nobody was invited."), result.stdout);
+    assert.equal(result.stderr, "");
+  });
+
+  test("when setup needs a yes it could not get, the scaffolder passes its code on and adds nothing", () => {
+    const target = freshDir("hub");
+    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--needs-yes"]);
+    assert.equal(result.status, 5);
+    assert.ok(result.stdout.trimEnd().endsWith("Setup needs a yes before it creates anything."), result.stdout);
+    // Setup has just said to run it again with --yes; "resume with ./hub setup" would contradict it.
+    assert.equal(result.stderr, "");
   });
 
   test("when setup fails, says how to resume and exits non-zero", () => {

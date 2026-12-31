@@ -447,6 +447,12 @@ export function buildPlan(facts) {
   return plan.map((step) => (["preflight", "board"].includes(step.key) ? step : { ...step, status: "skip", detail: "--deploy on a finished hub only redeploys the board" }));
 }
 
+// What setup is about to do in the owner's accounts: the lines of the list shown before the one yes.
+// A stub until the feature is built; the tests in tests/hub/setup-test.mjs say what it returns.
+export function accountActions() {
+  throw new Error("not implemented");
+}
+
 export function renderPlan(plan) {
   const width = Math.max(...plan.map((step) => step.title.length));
   return plan

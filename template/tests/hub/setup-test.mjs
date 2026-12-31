@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  accountActions,
   buildPeople,
   buildPlan,
   collectAliases,
@@ -226,6 +227,55 @@ test("a finished hub plans nothing but the message", () => {
   assert.deepEqual(plan.filter((step) => step.status !== "done").map((step) => step.key), ["message"]);
 });
 
+// What setup is about to do in the owner's accounts, as the lines of the list it shows before it asks.
+test("the list of what setup does in your accounts holds only what will really happen", () => {
+  const tools = { vercel: { installed: true, loggedIn: true, username: "tester", scope: "tester-team" }, vercelProject: "sample-hackathon-hub" };
+  const finished = {
+    ...tools, eventConfirmed: true, teamConfirmed: true, promptCurrent: true, onboardingMissing: [], gitRepo: true, uncommitted: false,
+    originExists: true, repo: "ada-gh/sample-hackathon-hub", invitesToSend: [], vercelLinked: true, hubKeySet: true, hubRepoSet: true,
+    deployed: true, boardUrl: "https://sample-hackathon-hub.vercel.app", tokensSet: true,
+  };
+  // A first run: the repo, the invites, the board.
+  assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: ["grace-gh", "linus-gh"] })), [
+    "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+    "         invites grace-gh, linus-gh (GitHub emails them)",
+    "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
+  ]);
+  // Nobody to invite: no invite line.
+  assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [] })), [
+    "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+    "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
+  ]);
+  // A rerun that changes nothing: nothing to list, so nothing to ask.
+  assert.deepEqual(accountActions(planFacts(finished)), []);
+  // A rerun that only redeploys.
+  assert.deepEqual(accountActions(planFacts({ ...finished, forceDeploy: true })), ["Vercel   deploys sample-hackathon-hub again"]);
+  // A new key on a board that exists: the line says what it costs.
+  assert.deepEqual(accountActions(planFacts({ ...finished, newKey: true })), [
+    "Vercel   sets a new key on sample-hackathon-hub and deploys again",
+    "         everyone has to open the new unlock link",
+  ]);
+  // A project that was there before, named on purpose with --vercel-project.
+  assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], vercelProjectReused: true })), [
+    "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+    "Vercel   deploys to your existing project sample-hackathon-hub in tester-team and sets a new key",
+    "         this replaces what that project shows now",
+  ]);
+  // With --yes and a token in the environment, setup saves it without a question, so the list says so. Last line.
+  assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], tokenFromEnv: true })), [
+    "GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+    "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
+  ]);
+  assert.deepEqual(accountActions(planFacts({ ...finished, tokenFromEnv: true })), [], "a token that is already set is not saved again");
+  // New commits for a repo that exists; a late teammate.
+  assert.deepEqual(accountActions(planFacts({ ...finished, unpushed: true })), ["GitHub   pushes this folder to ada-gh/sample-hackathon-hub"]);
+  assert.deepEqual(accountActions(planFacts({ ...finished, invitesToSend: ["alan-gh"] })), ["GitHub   invites alan-gh (GitHub emails them)"]);
+  // Skipped, or left by hand: setup does nothing there itself, so it lists nothing.
+  assert.deepEqual(accountActions(planFacts({ ...tools, skipGithub: true, skipVercel: true })), []);
+  assert.deepEqual(accountActions(planFacts({ gh: { installed: false, loggedIn: false, login: "" }, vercel: { installed: true, loggedIn: false } })), []);
+});
+
 test("missing tools turn their steps into manual ones", () => {
   const plan = buildPlan(planFacts({ gh: { installed: false, loggedIn: false, login: "" }, vercel: { installed: true, loggedIn: false }, hubCliPresent: false, wantTokens: true, repo: "ada-gh/x-hub", gitEmail: "" }));
   const status = Object.fromEntries(plan.map((step) => [step.key, step.status]));
@@ -408,14 +458,15 @@ function makeSandbox({ withHubCli = true, fakes = true } = {}) {
 }
 
 // Async, so the stand-in board below can answer while setup runs.
-function runSetup(box, args, extraEnv = {}) {
+function runSetup(box, args, extraEnv = {}, input = "") {
   return new Promise((done) => {
     const child = spawn(process.execPath, [join(box.hubDir, "scripts", "setup.mjs"), ...args], { cwd: box.hubDir, env: { ...box.env, ...extraEnv } });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.stdin.end();
+    // What a person types, or nothing: the input then ends at once, as it does for an agent.
+    child.stdin.end(input);
     child.on("close", (code) => done({ code, stdout, stderr }));
   });
 }
@@ -472,6 +523,24 @@ function envAdds(list, name) {
   return list.filter((call) => call.tool === "vercel" && call.args[0] === "env" && call.args[1] === "add" && call.args[2] === name);
 }
 
+// Calls that change something in an account. The hub tool's own calls write files in the folder only.
+function accountCalls(list) {
+  return mutatingCalls(list).filter((call) => call.tool !== "hub");
+}
+
+const ACCOUNT_LIST = [
+  "  Next, setup does this in your accounts:",
+  "    GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+  "             invites grace-gh, linus-gh (GitHub emails them)",
+  "    Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
+].join("\n");
+const QUESTION = "Do it now? (y/N)";
+const DECLINED = [
+  "  Nothing was created and nobody was invited. Your answers are saved in this folder.",
+  "  When you are ready: ./hub setup",
+].join("\n");
+const NEEDS_YES = "Setup needs a yes before it creates anything. Show your person the list above, then run it again with --yes.";
+
 const PEOPLE = [
   "--person", "name=Ada Example;id=ada;github=ada-gh;focus=Product and frontend",
   "--person", "name=Grace Example;id=grace;github=grace-gh;focus=Backend and data",
@@ -505,6 +574,18 @@ test("--yes --dry-run prints the plan, the accounts, and where the real run woul
   assert.match(result.stdout, /create or link Vercel project sample-hackathon-hub in scope tester-team/);
   assert.match(result.stdout, /The real run would stop/);
   assert.match(result.stdout, /user\.name or user\.email is not set/);
+  // The dry run shows the same list the real run would ask about, and asks nothing.
+  assert.ok(result.stdout.includes([
+    "  Next, setup does this in your accounts:",
+    "    GitHub   creates the private repo ada-gh/sample-hackathon-hub and pushes this folder to it",
+    "    Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
+  ].join("\n")), result.stdout);
+  assert.ok(!result.stdout.includes(QUESTION), "a dry run asked the question");
+  const token = "github_pat_ONE_example_value_0001";
+  const withToken = await runSetup(box, [...FULL_ARGS, "--dry-run"], { HUB_TOKEN: token });
+  assert.equal(withToken.code, 0, withToken.stderr);
+  assert.ok(withToken.stdout.includes(`${ACCOUNT_LIST}\n    Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub\n`), withToken.stdout);
+  assert.ok(!`${withToken.stdout}${withToken.stderr}`.includes(token), "the token reached the output");
   assert.deepEqual(snapshot(box.hubDir), before);
   assert.ok(!existsSync(join(box.hubDir, ".git")));
   assert.deepEqual(mutatingCalls(calls(box)), []);
@@ -529,8 +610,15 @@ test("a full run sets up the hub, checks the board, and a second run changes not
   const box = makeSandbox();
   const board = await startBoard(box);
   t.after(board.close);
-  const first = await runSetup(box, FULL_ARGS);
+  const report = join(box.root, "setup-report.json");
+  const first = await runSetup(box, FULL_ARGS, { HUB_SETUP_REPORT: report });
   assert.equal(first.code, 0, `${first.stdout}\n${first.stderr}`);
+  // --yes asks nothing, but still says what it is about to do in the owner's accounts.
+  assert.ok(first.stdout.includes(ACCOUNT_LIST), first.stdout);
+  assert.ok(!first.stdout.includes(QUESTION));
+  assert.ok(first.stdout.indexOf(ACCOUNT_LIST) < first.stdout.indexOf("[6/9]"), "the list comes before the GitHub step");
+  // Whoever started setup (the scaffolder) can read how it ended: nothing was left by hand.
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { byHand: [] });
   assert.match(first.stdout, /git identity: not set/);
   assert.match(first.stdout, /git config --global user\.email/);
   assert.match(first.stdout, /GitHub account ada-gh/);
@@ -618,13 +706,84 @@ test("a full run sets up the hub, checks the board, and a second run changes not
   assert.equal(gitOut(box, ["rev-parse", "HEAD"]), head);
   assert.deepEqual(mutatingCalls(calls(box).slice(callsBefore)), []);
   assert.match(second.stdout, /unlock link is in \.hub-owner\.local/);
+  // Nothing new would happen outside this computer, so there is nothing to list.
+  assert.ok(!second.stdout.includes("Next, setup does this in your accounts"), second.stdout);
 
-  // --deploy redeploys and checks again with the saved link, without printing it.
-  const third = await runSetup(box, ["--deploy"]);
+  // --deploy does one thing in an account, so without --yes it asks first. With no answer it stops.
+  const unasked = await runSetup(box, ["--deploy"]);
+  assert.equal(unasked.code, 5, `${unasked.stdout}\n${unasked.stderr}`);
+  assert.ok(`${unasked.stdout}\n${unasked.stderr}`.includes(NEEDS_YES));
+  assert.deepEqual(mutatingCalls(calls(box).slice(callsBefore)), []);
+
+  // With a yes it redeploys and checks again with the saved link, without printing it.
+  const third = await runSetup(box, ["--deploy"], {}, "y\n");
+  assert.ok(third.stdout.includes(`  Next, setup does this in your accounts:\n    Vercel   deploys sample-hackathon-hub again\n\n  ${QUESTION}`), third.stdout);
   assert.equal(third.code, 0, third.stderr);
   assert.deepEqual(mutatingCalls(calls(box).slice(callsBefore)).map((call) => call.args[0]), ["deploy"]);
   assert.match(third.stdout, /Board check passed/);
   assert.ok(!third.stdout.includes(key));
+});
+
+test("without --yes, setup lists what it will do in your accounts and asks once, before any of it", async (t) => {
+  const box = makeSandbox();
+  const board = await startBoard(box);
+  t.after(board.close);
+  const run = await runSetup(box, TERMINAL_ARGS, {}, "y\n");
+  assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+  assert.ok(run.stdout.includes(`${ACCOUNT_LIST}\n\n  ${QUESTION}`), run.stdout);
+  assert.equal(run.stdout.split(QUESTION).length - 1, 1, "the question was asked more than once");
+  // After the steps that only write files in this folder, before the first one that leaves it.
+  assert.ok(run.stdout.indexOf("[5/9]") < run.stdout.indexOf(QUESTION) && run.stdout.indexOf(QUESTION) < run.stdout.indexOf("[6/9]"), run.stdout);
+  assert.ok(accountCalls(calls(box)).some((call) => call.args.join(" ").startsWith("repo create")));
+});
+
+test("a no creates nothing, says so, and exits 4; the answers are kept for the next run", async (t) => {
+  const box = makeSandbox();
+  const board = await startBoard(box);
+  t.after(board.close);
+  // A typed no, and Enter alone: this is the one question where Enter does nothing.
+  for (const typed of ["n\n", "\n"]) {
+    const run = await runSetup(box, TERMINAL_ARGS, {}, typed);
+    assert.equal(run.code, 4, `${JSON.stringify(typed)}: ${run.stdout}\n${run.stderr}`);
+    assert.ok(run.stdout.trimEnd().endsWith(DECLINED), run.stdout);
+    assert.deepEqual(accountCalls(calls(box)), []);
+    assert.ok(!existsSync(join(box.hubDir, ".git")), "a no still started a git repo");
+    assert.ok(!existsSync(join(box.hubDir, ".hub-owner.local")));
+    assert.equal(JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).event.startsAt, "2027-01-16T10:00:00-05:00");
+  }
+  const yes = await runSetup(box, TERMINAL_ARGS, {}, "y\n");
+  assert.equal(yes.code, 0, `${yes.stdout}\n${yes.stderr}`);
+  assert.match(yes.stdout, /Board check passed/);
+});
+
+test("with no terminal and no --yes, setup shows the list, stops before it creates anything, and asks for --yes", async () => {
+  const box = makeSandbox();
+  const run = await runSetup(box, TERMINAL_ARGS);
+  assert.equal(run.code, 5, `${run.stdout}\n${run.stderr}`);
+  const said = `${run.stdout}\n${run.stderr}`;
+  assert.ok(said.includes(ACCOUNT_LIST), said);
+  assert.ok(said.includes(NEEDS_YES), said);
+  assert.ok(!said.includes("Nothing was created and nobody was invited"), "nobody said no; the stop must not read as a no");
+  assert.deepEqual(accountCalls(calls(box)), []);
+  assert.ok(!existsSync(join(box.hubDir, ".git")));
+});
+
+test("when nothing will happen in an account, there is nothing to ask", async () => {
+  const box = makeSandbox();
+  const run = await runSetup(box, [...TERMINAL_ARGS, "--skip-github", "--skip-vercel"]);
+  assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+  assert.ok(!run.stdout.includes("Next, setup does this in your accounts") && !run.stdout.includes(QUESTION), run.stdout);
+  assert.deepEqual(accountCalls(calls(box)), []);
+});
+
+test("on a terminal, Enter at the question means no", async (t) => {
+  const box = makeSandbox();
+  const run = await runSetupInTerminal(box, TERMINAL_ARGS, "");
+  if (!run) return t.skip("no python3 to drive a pseudo-terminal here");
+  assert.equal(run.code, 4, run.stdout);
+  assert.ok(run.stdout.includes(QUESTION), run.stdout);
+  assert.ok(run.stdout.includes("Nothing was created and nobody was invited."), run.stdout);
+  assert.deepEqual(accountCalls(calls(box)), []);
 });
 
 test("--deploy on a hub not set up yet runs every step instead of putting the sample hub on Vercel", async (t) => {
@@ -715,10 +874,16 @@ test("an existing Vercel project is reused only when named, and then gets a new 
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /A Vercel project named sample-hackathon-hub already exists in scope tester-team/);
   assert.match(refused.stderr, /--vercel-project sample-hackathon-hub/);
-  assert.deepEqual(mutatingCalls(calls(box)).filter((call) => call.tool === "vercel"), []);
+  // The stop comes before the list, so nothing was created on GitHub either.
+  assert.deepEqual(accountCalls(calls(box)), []);
+  assert.ok(!refused.stdout.includes("Next, setup does this in your accounts"), refused.stdout);
 
   const reused = await runSetup(box, [...FULL_ARGS, "--vercel-project", "sample-hackathon-hub"]);
   assert.equal(reused.code, 0, reused.stderr);
+  assert.ok(reused.stdout.includes([
+    "    Vercel   deploys to your existing project sample-hackathon-hub in tester-team and sets a new key",
+    "             this replaces what that project shows now",
+  ].join("\n")), reused.stdout);
   assert.match(reused.stdout, /Reusing the existing Vercel project sample-hackathon-hub/);
   const newKey = envAdds(calls(box), "HUB_KEY")[0].stdin;
   assert.notEqual(newKey, "old-key-from-last-year");
@@ -743,10 +908,17 @@ test("--new-key without --save-link removes the old saved link", async (t) => {
   t.after(board.close);
   assert.equal((await runSetup(box, FULL_ARGS)).code, 0);
   assert.ok(existsSync(join(box.hubDir, ".hub-owner.local")));
-  const rotated = await runSetup(box, ["--deploy", "--new-key", "--print-link"]);
+  const rotated = await runSetup(box, ["--deploy", "--new-key", "--print-link"], {}, "y\n");
   assert.equal(rotated.code, 0, rotated.stderr);
+  assert.ok(rotated.stdout.includes([
+    "  Next, setup does this in your accounts:",
+    "    Vercel   sets a new key on sample-hackathon-hub and deploys again",
+    "             everyone has to open the new unlock link",
+    "",
+    `  ${QUESTION}`,
+  ].join("\n")), rotated.stdout);
   assert.ok(!existsSync(join(box.hubDir, ".hub-owner.local")));
-  const later = await runSetup(box, ["--deploy", "--save-link"]);
+  const later = await runSetup(box, ["--deploy", "--save-link"], {}, "y\n");
   assert.equal(later.code, 0, later.stderr);
   assert.match(later.stdout, /--save-link: nothing to save/);
   assert.match(later.stdout, /shown when its key was made/);
@@ -784,7 +956,7 @@ test("output that is not a terminal never gets the unlock link; it goes to the o
 
   // --new-key follows the same rule: a new key, in the file, not in the output.
   const oldKey = envAdds(calls(box), "HUB_KEY")[0].stdin;
-  const rotated = await runSetup(box, ["--deploy", "--new-key"]);
+  const rotated = await runSetup(box, ["--deploy", "--new-key"], {}, "y\n");
   assert.equal(rotated.code, 0, rotated.stderr);
   const newKey = envAdds(calls(box), "HUB_KEY").at(-1).stdin;
   assert.notEqual(newKey, oldKey);
@@ -805,19 +977,43 @@ test("--print-link prints the unlock link into a pipe", async (t) => {
   assert.ok(!existsSync(join(box.hubDir, ".hub-owner.local")), "without --save-link nothing is left on disk");
 });
 
-// Runs setup with a real pseudo-terminal as its stdout, through script(1). Null when this machine has no usable one.
-function runSetupInTerminal(box, args) {
+// A real pseudo-terminal for setup's input and output. script(1) cannot type an answer at the right
+// moment, so a few lines of Python hold the terminal: they pass the output on and, when the final
+// question shows, type `answer` and Enter.
+const PTY_DRIVER = String.raw`
+import os, pty, sys
+answer = sys.argv[1].encode()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+seen = b""
+sent = False
+while True:
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+    seen += data
+    if not sent and b"Do it now?" in seen:
+        os.write(fd, answer + b"\r")
+        sent = True
+_, status = os.waitpid(pid, 0)
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
+`;
+
+// Runs setup on a pseudo-terminal and answers the final question. Null when this machine has no python3.
+function runSetupInTerminal(box, args, answer = "y") {
+  const python = which("python3");
+  if (!python) return Promise.resolve(null);
+  const driver = join(box.root, "pty-driver.py");
+  writeFileSync(driver, PTY_DRIVER);
   const setup = join(box.hubDir, "scripts", "setup.mjs");
-  const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
-  const command = process.platform === "darwin"
-    ? ["script", ["-q", "/dev/null", process.execPath, setup, ...args]]
-    : process.platform === "linux"
-      ? ["script", ["-qec", [process.execPath, setup, ...args].map(quote).join(" "), "/dev/null"]]
-      : null;
-  if (!command || !which("script")) return Promise.resolve(null);
   return new Promise((done) => {
-    // stdin is /dev/null: script(1) needs a real file there, and setup then reads end of input at once.
-    const child = spawn(command[0], command[1], { cwd: box.hubDir, env: box.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(python, [driver, answer, process.execPath, setup, ...args], { cwd: box.hubDir, env: box.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stdout += chunk));
@@ -825,7 +1021,8 @@ function runSetupInTerminal(box, args) {
     child.on("error", () => done(null));
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, stdout });
+      // A terminal ends its lines with a carriage return and a line feed.
+      done({ code, stdout: stdout.replace(/\r\n/g, "\n") });
     });
   });
 }
@@ -835,7 +1032,7 @@ test("on a terminal, setup prints the unlock link once, and --save-link also kee
   const board = await startBoard(box);
   t.after(board.close);
   const run = await runSetupInTerminal(box, TERMINAL_ARGS);
-  if (!run) return t.skip("no script(1) for a pseudo-terminal here");
+  if (!run) return t.skip("no python3 to drive a pseudo-terminal here");
   assert.equal(run.code, 0, run.stdout);
   const key = envAdds(calls(box), "HUB_KEY")[0].stdin;
   assert.ok(run.stdout.includes(`${board.url}/unlock?key=${key}`), run.stdout);
@@ -1022,8 +1219,12 @@ test("adding a late teammate keeps the team and the owner, and the push takes te
 
 test("without gh and vercel, the GitHub and board steps print what to do by hand", async () => {
   const box = makeSandbox({ fakes: false, withHubCli: false });
-  const result = await runSetup(box, ["--yes", "--timezone", "UTC", "--name", "Winter Build", ...PEOPLE]);
+  const report = join(box.root, "setup-report.json");
+  const result = await runSetup(box, ["--yes", "--timezone", "UTC", "--name", "Winter Build", ...PEOPLE], { HUB_SETUP_REPORT: report });
   assert.equal(result.code, 0, result.stderr);
+  // Setup does nothing in an account here, so it lists nothing, and it tells whoever started it what is left.
+  assert.ok(!result.stdout.includes("Next, setup does this in your accounts"), result.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { byHand: ["github", "board"] });
   assert.match(result.stdout, /These steps will be by hand/);
   assert.match(result.stdout, /Skipped: scripts\/hub\.mjs is not in this folder/);
   assert.match(result.stdout, /Create a PRIVATE repo named winter-build-hub/);
