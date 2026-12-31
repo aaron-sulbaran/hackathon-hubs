@@ -684,6 +684,11 @@ function invite(ctx) {
       say(`  ${login}: already has access.`);
       continue;
     }
+    if (!ctx.approved.invites.some((listed) => listed.toLowerCase() === login.toLowerCase())) {
+      // The list the person said yes to did not name them (a lookup answered differently a moment ago).
+      say(`  ${login}: not invited, the list above did not name them. Run ./hub setup again.`);
+      continue;
+    }
     approvedOrStop(ctx, "github", `invite ${login}`, { invite: login });
     const sent = sh(ctx, "gh", ["api", "-X", "PUT", `repos/${repo}/collaborators/${login}`, "-f", "permission=push", "--silent"]);
     if (sent.ok) ctx.inviteOutstanding = true;
@@ -793,9 +798,20 @@ function setEnv(ctx, name, value, { sensitive }) {
   ctx.state.needsDeploy = true;
 }
 
+// The name Vercel's own link file gives the project this folder is linked to, when it gives one.
+function linkedProjectName(ctx) {
+  try {
+    const name = JSON.parse(readText(join(ctx.hubDir, ".vercel", "project.json")) ?? "null")?.projectName;
+    return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,99}$/i.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 function vercelProjectName(ctx, slug = ctx.config.event.slug) {
-  // A linked folder acts on the project it is linked to, whatever --vercel-project names now.
-  if (ctx.state.vercelProject && existsSync(join(ctx.hubDir, ".vercel", "project.json"))) return ctx.state.vercelProject;
+  // A linked folder acts on the project it is linked to, whatever --vercel-project names now: the name comes
+  // from the link, then from what setup recorded when it linked, and is never guessed.
+  if (existsSync(join(ctx.hubDir, ".vercel", "project.json"))) return linkedProjectName(ctx) ?? ctx.state.vercelProject ?? "the linked project";
   return ctx.opts["vercel-project"] ?? ctx.state.vercelProject ?? `${slug}-hub`;
 }
 
@@ -817,7 +833,9 @@ function checkVercelProject(ctx, slug) {
         `Reuse it on purpose with --vercel-project ${project} (setup then makes a new unlock key), or pick another name with --vercel-project <name>.`,
     };
   }
-  return { project, reused: !madeBySetup || Boolean(ctx.state.newKeyOwed), error: null };
+  // A project that is there while this folder is not linked to it is an existing project, whoever made it:
+  // the run links to it and gives it a new key.
+  return { project, reused: true, error: null };
 }
 
 function markByHand(ctx, key) {
@@ -837,11 +855,10 @@ function linkProject(ctx) {
           `Reuse it on purpose with --vercel-project ${project} (setup then makes a new unlock key), or pick another name with --vercel-project <name>.`,
       );
     }
-    if (!madeBySetup) {
-      // Old unlock links for that project must stop working.
-      ctx.state.newKeyOwed = true;
-      say(`  Reusing the existing Vercel project ${project} (named with --vercel-project); it gets a new unlock key.`);
-    }
+    // The project is there and this folder is not linked to it: old unlock links for it must stop working,
+    // whoever made it.
+    ctx.state.newKeyOwed = true;
+    say(`  Reusing the existing Vercel project ${project}${madeBySetup ? "" : " (named with --vercel-project)"}; it gets a new unlock key.`);
   } else {
     approvedOrStop(ctx, "vercel", `create the Vercel project ${project}`);
     say(`  Creating the Vercel project ${project} in scope ${scope}.`);
@@ -1284,6 +1301,7 @@ async function gatherPlanFacts(ctx) {
     if (!unpushed) unpushed = Boolean(eventChanges || teamChanges || !promptCurrent || (hubCliPresent && onboardingMissing.length));
   }
 
+  const keyOnVercel = names ? names.includes("HUB_KEY") : Boolean(ctx.state.hubKeySet);
   return {
     ...ctx.facts,
     eventConfirmed: Boolean(ctx.state.eventConfirmed),
@@ -1315,7 +1333,9 @@ async function gatherPlanFacts(ctx) {
     stops,
     skipVercel: Boolean(ctx.opts["skip-vercel"]),
     vercelLinked: linked,
-    hubKeySet: names ? names.includes("HUB_KEY") : Boolean(ctx.state.hubKeySet),
+    hubKeySet: keyOnVercel,
+    // Whether the board step will write HUB_KEY, by the rule stepBoard itself uses.
+    setsKey: Boolean(linked && (ctx.opts["new-key"] || ctx.state.newKeyOwed || !keyOnVercel || (pendingKey(ctx) && !ctx.state.pendingKeySet))),
     hubRepoSet: names ? names.includes("HUB_REPO") && ctx.state.hubRepo === repo : ctx.state.hubRepo === repo,
     newKey: Boolean(ctx.opts["new-key"] || ctx.state.newKeyOwed),
     pendingNewKey: Boolean(pendingKey(ctx) && ctx.state.boardUrl),

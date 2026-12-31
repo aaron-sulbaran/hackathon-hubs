@@ -292,11 +292,19 @@ export function addressWithoutCredentials(address) {
   }
   const scheme = SCHEME.exec(cleaned)?.[0] ?? "";
   let rest = cleaned.slice(scheme.length);
-  const at = rest.lastIndexOf("@");
-  if (at >= 0) {
-    // A name, or a name and a password, in front of a host has no "/", "?" or "#" in it.
-    if (/[/?#]/.test(rest.slice(0, at))) return "";
-    rest = rest.slice(at + 1);
+  if (rest.includes("@")) {
+    if (scheme) {
+      const at = rest.lastIndexOf("@");
+      // A name, or a name and a password, in front of a host has no "/", "?" or "#" in it.
+      if (/[/?#]/.test(rest.slice(0, at))) return "";
+      rest = rest.slice(at + 1);
+    } else {
+      // The short form is [user@]host:path. It has no place for a password, and an "@" in its path cannot be
+      // told from one, so only the plain shape is shown.
+      const plain = /^[^@:/\s]+@([^@:/\s]+:[^@\s]*)$/.exec(rest);
+      if (!plain) return "";
+      rest = plain[1];
+    }
   }
   return scheme + rest.replace(/[?#].*$/s, "");
 }
@@ -554,9 +562,15 @@ export function accountActionEntries(facts) {
       saveToken();
     } else if (tokensRun) {
       saveToken();
-    } else if (facts.newKey || facts.pendingNewKey || !facts.hubKeySet) {
-      // Also a board whose key is no longer on Vercel: the run makes a new one.
+    } else if (facts.setsKey || facts.newKey || !facts.hubKeySet) {
+      // The board step writes the key: a new one, one that waits in the owner file, or one for a board whose
+      // key is no longer on Vercel.
       add("vercel", `Vercel   sets a new key on ${project} and deploys again`);
+      add("vercel", "         everyone has to open the new unlock link");
+      saveToken();
+    } else if (facts.pendingNewKey) {
+      // A key that is on Vercel already goes live with this deploy: nothing is written, the link still changes.
+      add("vercel", `Vercel   deploys ${project} again`);
       add("vercel", "         everyone has to open the new unlock link");
       saveToken();
     } else if (facts.forceDeploy || !facts.deployed || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
