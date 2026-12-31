@@ -2,7 +2,7 @@
 
 The board's look is an example theme: cream paper, navy ink, and pastel pink, peach, sky, mint, and butter, with a light travel theme (a departures board for the countdown, a boarding pass per teammate). It is a tool for a small team, so the travel idea shows up only where it carries information. To give the board your event's colors, change the tokens in `app/globals.css`; every component refers to them by name. To use your event's logo, replace `app/icon.svg` (only with a file you may redistribute).
 
-Every drawing in the app is inline SVG drawn for it. Lexend and Doto come from Google Fonts through `next/font` (open licenses, served from the deployment).
+Every drawing in the app is inline SVG drawn for it. Text is set in Archivo and code in Martian Mono, both served from `app/fonts/` under the SIL Open Font License, with nothing fetched at build time or in the browser.
 
 ## Tokens
 
@@ -40,7 +40,7 @@ Contrast: every text pair above is at least 4.5:1 (ink on wash 10.6:1, ink-2 on 
 
 **People** keep one accent everywhere (avatar, boarding pass, map), picked from six pastels by a hash of their id (`lib/web/people.ts`), each with navy initials.
 
-**Type.** Lexend (Google Fonts, through `next/font`) for all text; Doto, a dot-matrix face, for the departure digits only. Weights 400, 500, 600, 700. Sizes 12, 13, 15 (body), 17 (card title), 20, 24 (page title), 40 (departures digits). Numbers that tick or line up use tabular figures. Sentence case everywhere, including headings and buttons; no all-caps labels.
+**Type.** Text is set in Archivo and code in Martian Mono, both served from `app/fonts/` under the SIL Open Font License, with nothing fetched at build time or in the browser. Weights 400, 500, 600, 700. Sizes 12, 13, 15 (body), 17 (card title), 20, 24 (page title), 40 (departures digits). Numbers that tick or line up use tabular figures. Sentence case everywhere, including headings and buttons; no all-caps labels.
 
 **Shape.** Card radius 14px with a 1px hairline edge and almost no shadow. Controls 10px. Chips and pills fully round. Departure digit tiles 6px.
 
