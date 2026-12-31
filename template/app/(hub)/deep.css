@@ -1,0 +1,55 @@
+/* What the pages behind the home page add to its look. They wear home.css for everything else, and their root has the class "deep".
+   Every rule starts at .hub.deep, so this file can stay loaded while a person is on another page. */
+.hub.deep main > h1 { font-size: calc(34px * (.5 + .5 * var(--fit))); line-height: 1.15; padding: 26px var(--gutter) 24px; }
+.hub.deep .wrong { padding: 0 var(--gutter) 34px; font-weight: 600; }
+.hub.deep .wrong small { display: block; font-weight: 400; color: var(--quiet); }
+.hub.deep .cannot { padding: 0 var(--gutter) 22px; margin-top: -14px; }
+
+/* The left column has what the page is about. What is marked "right" stands beside it. */
+.hub.deep .grid > .right { float: right; clear: right; width: 46.15%; }
+
+/* A drawn part, cut out of the flat strip: an outlet with a person's plug, or with three cords. */
+.hub.deep .part { width: 38px; height: 38px; margin-top: 1px; overflow: visible; }
+.hub.deep .part .body { fill: var(--body); }
+.hub.deep .part .side { fill: color-mix(in oklab, var(--body) 62%, #000); }
+.hub.deep .part .face { fill: none; stroke: var(--body-line); stroke-width: 2.4; }
+.hub.deep .part .three { stroke-width: 7; stroke-linecap: round; }
+.hub.deep .part .plug { fill: var(--cable); }
+.hub.deep .part .shade { fill: none; stroke: rgb(0 0 0 / .3); stroke-width: 1.6; }
+.hub.deep .part .cord { fill: none; stroke: var(--cable); stroke-width: 7; }
+
+/* The tab this page belongs to. The line is always there, so nothing moves when it lights. */
+.hub.deep .bar nav a, .hub.deep .tabs a { position: relative; color: var(--quiet); }
+.hub.deep nav a::after { content: ""; position: absolute; inset: auto 12px 2px; height: 3px; background: transparent; }
+.hub.deep nav a[aria-current] { color: var(--paper); }
+.hub.deep nav a[aria-current]::after { background: var(--live-core); }
+
+@media (max-width: 980px) { .hub.deep .grid > .right { float: none; width: auto; } }
+@media (max-width: 760px) {
+  .hub.deep main > h1 { font-size: calc(28px * (.5 + .5 * var(--fit))); padding: 16px var(--gutter) 14px; }
+  .hub.deep .cannot { margin-top: -8px; padding-bottom: 16px; }
+  .hub.deep .tabs a::after { inset: auto 3px 9px; }
+}
+
+/* ---------- /posts ---------- */
+.hub.deep .whose a { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 0 14px; padding: 11px 0; min-height: 50px; text-decoration: none; }
+@media (hover: hover) { .hub.deep .whose a:hover b { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; } }
+.hub.deep .whose a[aria-current] b { color: var(--live); }
+.hub.deep .grid > .main { padding-top: 0; }
+.hub.deep .main > .day { padding-top: 26px; }
+.hub.deep .main > .day + .day { margin-top: 26px; border-top: 1px solid var(--line); }
+.hub.deep .main > .plain { margin-top: 10px; }
+@media (max-width: 980px) {
+  /* Whose posts: one line of names that wraps, over the posts. */
+  .hub.deep .whose { padding: 0 var(--gutter) 12px !important; }
+  .hub.deep .whose h2, .hub.deep .whose .part, .hub.deep .whose small { display: none; }
+  .hub.deep .whose .rows { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .hub.deep .whose .rows > li { border: 0; }
+  .hub.deep .whose a { display: flex; align-items: center; min-height: 44px; padding: 0; }
+  .hub.deep .whose b { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--quiet); text-decoration-thickness: 1px; font-weight: 500; }
+  .hub.deep .whose a[aria-current] b { font-weight: 700; text-decoration: none; }
+}
+@media (max-width: 760px) {
+  .hub.deep .main > .day { padding-top: 18px; }
+  .hub.deep .main > .day + .day { margin-top: 18px; }
+}

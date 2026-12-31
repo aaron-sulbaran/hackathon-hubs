@@ -18,7 +18,7 @@ function postsAfter(input: HomeInput, last: HomePost | undefined): ReturnType<ty
   return homePosts({ ...input, board: { ...input.board, activity: input.board.activity.slice(place + 1) } });
 }
 
-function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undefined; who: string | null }) {
+export function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undefined; who: string | null }) {
   const branch = event?.data.branch;
   const own = event !== undefined && event.by === who;
   // The row's line is built from the post's text in one line. When it holds all of it, the text is not said again.

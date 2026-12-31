@@ -10,10 +10,14 @@ import { CABLES, type Cable } from "@/lib/web/home";
 /** A chalk cable is drawn a shade darker on the flat strip, so it shows on a light body. */
 const CHALK_ON_THE_FLAT_STRIP = "#D9D3C4";
 
+/** The color a cable is drawn in on a light outlet. */
+export function cableColor(cable: Cable): string | undefined {
+  return cable === "chalk" ? CHALK_ON_THE_FLAT_STRIP : CABLES[cable];
+}
+
 export function FlatOutlet({ cable }: { cable: Cable }) {
-  const color = cable === "chalk" ? CHALK_ON_THE_FLAT_STRIP : CABLES[cable];
   return (
-    <span className="outlet" style={{ "--cable": color } as CSSProperties}>
+    <span className="outlet" style={{ "--cable": cableColor(cable) } as CSSProperties}>
       <b className="board"></b>
       <svg viewBox="0 0 187 96" aria-hidden="true">
         <rect className="rocker" x="24" y="46" width="19" height="25" rx="2.5" />

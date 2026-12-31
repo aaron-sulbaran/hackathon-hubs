@@ -1,9 +1,10 @@
 import { clip, oneLine, SETUP_AGENT, TEXT_MAX, TITLE_MAX } from "@/lib/hub/schema.mjs";
+import { isDesignReview } from "./design-reviews";
 import { refTitle } from "./feed";
 import { dayKey, formatStamp, formatTime } from "./format";
 import { firstName, nameToPick } from "./people";
 import { personStates, type PersonStateName } from "./person-state";
-import { finalDeadline, upcoming, type AgendaEntry } from "./playbook";
+import { finalDeadline, hackingStart, upcoming, type AgendaEntry } from "./playbook";
 import { latestPulses, overlapsOf, type Overlap, type Pulse } from "./pulses";
 import type { Board, Decision, Gate, HubEvent, Item, KbPage, Person, Question, Submission, Via } from "./types";
 
@@ -608,7 +609,7 @@ export interface HomePost {
 /** The plain link under "Who is on what": every item, whoever has it. */
 export const ALL_WORK = { label: "All work", href: "/board" };
 /** The plain link after the older posts, when there are more than the page shows. */
-export const ALL_POSTS = { label: "All posts", href: "/board#feed-heading" };
+export const ALL_POSTS = { label: "All posts", href: "/posts" };
 
 /** What stands in the list when there is no post. */
 export const NO_POSTS = "No posts yet. The first one appears when someone connects.";
@@ -710,10 +711,11 @@ function postOf(board: Board, event: HubEvent): HomePost {
   };
 }
 
-export function homePosts(input: HomeInput): { posts: HomePost[]; older: boolean } {
+/** The newest posts, as many as `shown` asks for, and whether there are older ones. */
+export function homePosts(input: HomeInput, shown: number = POSTS_SHOWN): { posts: HomePost[]; older: boolean } {
   const { board } = input;
   const posted = board.activity.filter((event) => event.agent !== SETUP_AGENT);
-  return { posts: posted.slice(0, POSTS_SHOWN).map((event) => postOf(board, event)), older: posted.length > POSTS_SHOWN };
+  return { posts: posted.slice(0, shown).map((event) => postOf(board, event)), older: posted.length > shown };
 }
 
 // ---------- schedule and handbook ----------
@@ -932,6 +934,28 @@ export const CANNOT_SAVE = "This board can’t save right now. Your agent can.";
 export const CANNOT_READ = "The hub can’t be read right now.";
 /** The row's sentence when hub.config.json could not be used. */
 export const CONFIG_MISTAKE = "hub.config.json has a mistake in it.";
+
+// ---------- the input, for every page with the header ----------
+
+/**
+ * The questions with pages of their own stay there: design reviews, and questions
+ * for a mentor, a sponsor or an organizer.
+ */
+const quietQuestion = (title: string) => isDesignReview(title) || /^(mentor|sponsor|organizer) question:/i.test(title);
+
+/** Built in one place, so the count beside "Needs you" is the same on every page. */
+export function pageInput(hub: { board: Board; agenda: AgendaEntry[]; nowIso: string }, who: string | null): HomeInput {
+  const { board, agenda, nowIso } = hub;
+  return {
+    board,
+    nowMs: Date.parse(nowIso),
+    agenda,
+    startMs: hackingStart(agenda)?.startMs ?? null,
+    deadlineMs: finalDeadline(agenda)?.startMs ?? null,
+    who,
+    quietQuestion,
+  };
+}
 
 // ---------- small facts the page needs ----------
 

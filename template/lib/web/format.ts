@@ -58,6 +58,13 @@ export function formatDay(ms: number): string {
   return DAY.format(ms).replace(",", "");
 }
 
+const LONG_DAY = new Intl.DateTimeFormat("en-US", { timeZone: EVENT_TIME_ZONE, weekday: "long", month: "short", day: "numeric" });
+
+/** "Sunday, Jan 17" */
+export function formatLongDay(ms: number): string {
+  return LONG_DAY.format(ms);
+}
+
 const CALENDAR_DATE = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 
 /** A date with no time ("2027-01-16", a kb page's `updated:`) as "Sat Jan 16", the same in every zone; anything else as written. */

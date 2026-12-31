@@ -8,11 +8,9 @@ import { Needs } from "@/components/home/Needs";
 import { Posts } from "@/components/home/Posts";
 import { Schedule } from "@/components/home/Schedule";
 import { Work } from "@/components/home/Work";
-import { isDesignReview } from "@/lib/web/design-reviews";
 import { getHub } from "@/lib/web/get-hub";
-import { headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, leadsToWholeSchedule, WHO_COOKIE, whoFrom, type HomeInput } from "@/lib/web/home";
+import { headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, leadsToWholeSchedule, pageInput, WHO_COOKIE, whoFrom } from "@/lib/web/home";
 import { nameToPick } from "@/lib/web/people";
-import { finalDeadline, hackingStart } from "@/lib/web/playbook";
 import "./home.css";
 
 export const dynamic = "force-dynamic";
@@ -24,27 +22,14 @@ export const viewport: Viewport = { themeColor: "#1F1F1D" };
 // on what, the latest posts, the schedule and the handbook. It is built here, on
 // the server, from the page's data (lib/web/home.ts) and only laid out by the parts
 // in components/home, so every fact stands in the HTML whether or not a script runs.
-// The questions with pages of their own stay there: design reviews, and questions
-// for a mentor, a sponsor or an organizer.
-
-const quietQuestion = (title: string) => isDesignReview(title) || /^(mentor|sponsor|organizer) question:/i.test(title);
 
 export default async function HomePage() {
   const { board, pages, agenda, nowIso, config, error, configError, writesOff } = await getHub();
-  const nowMs = Date.parse(nowIso);
   const who = whoFrom(
     (await cookies()).get(WHO_COOKIE)?.value,
     board.people.map((person) => person.id),
   );
-  const input: HomeInput = {
-    board,
-    nowMs,
-    agenda,
-    startMs: hackingStart(agenda)?.startMs ?? null,
-    deadlineMs: finalDeadline(agenda)?.startMs ?? null,
-    who,
-    quietQuestion,
-  };
+  const input = pageInput({ board, agenda, nowIso }, who);
   const clock = homeClock(input);
   const needs = homeNeeds(input);
   const people = homePeople(input);
