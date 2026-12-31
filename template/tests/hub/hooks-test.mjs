@@ -3,7 +3,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,6 +128,80 @@ test("the installer keeps a person's own Claude Code hooks and the settings file
   assert.equal(count(settings, 'echo mine'), 2, "uninstall leaves the person's hooks");
   assert.deepEqual(settings.permissions, before.permissions);
   assert.equal(statSync(settingsPath).mode & 0o777, 0o600);
+});
+
+test("the installer takes out only what it wrote: lookalikes, a group's own keys, entries it does not understand and a wide file mode all stay", () => {
+  const other = join(root, 'proj-lookalikes');
+  mkdirSync(join(other, '.claude'), { recursive: true });
+  ok(['init', '-q', '-b', 'main'], other);
+  const settingsPath = join(other, '.claude', 'settings.local.json');
+  const mine = { type: 'command', command: 'echo mine' };
+  const lookalikes = [
+    { type: 'command', command: 'node scripts/hooks/session-start.mjs.bak' },
+    { type: 'command', command: 'echo scripts/hooks/stop-check.mjs' },
+  ];
+  const theirs = {
+    SessionStart: [
+      { matcher: 'startup', note: 'mine too', hooks: [mine] },
+      null,
+      { matcher: 'odd', hooks: 'not a list' },
+      { hooks: [null, 'a string', ...lookalikes] },
+    ],
+    Stop: [{ hooks: [mine] }],
+    PreToolUse: [],
+  };
+  // On top of theirs: an install from another place of the hub, in a group that also holds the person's hook,
+  // and one written on Windows, where the path has backslashes.
+  const before = structuredClone(theirs);
+  before.SessionStart[0].hooks.unshift({ type: 'command', command: 'node "/somewhere/else/old-hub/scripts/hooks/session-start.mjs"', timeout: 45 });
+  before.SessionStart.splice(1, 0, { hooks: [{ type: 'command', command: 'node "C:\\hub\\scripts\\hooks\\session-start.mjs"' }] });
+  writeFileSync(settingsPath, JSON.stringify({ hooks: before }, null, 2) + '\n');
+  // Wider than a new file would get: only a kept mode leaves it like this.
+  chmodSync(settingsPath, 0o666);
+
+  const run = (...flags) => spawnSync(process.execPath, [join(hubClone, 'scripts', 'install-hooks.mjs'), other, ...flags], { encoding: 'utf8', env });
+  const read = () => JSON.parse(readFileSync(settingsPath, 'utf8')).hooks;
+  const ours = (script) => ({ type: 'command', command: `node "${join(hubClone, 'scripts', 'hooks', script)}"` });
+  const withoutTimeout = (groups) => groups.map((group) => (group && Array.isArray(group.hooks) ? { ...group, hooks: group.hooks.map((hook) => (hook && typeof hook === 'object' ? { type: hook.type, command: hook.command } : hook)) } : group));
+
+  for (const round of ['once', 'twice']) {
+    const installed = run();
+    assert.equal(installed.status, 0, installed.stderr);
+    const hooks = read();
+    // Theirs first, as it was, each group with its own keys; then the hub's one entry per script.
+    assert.deepEqual(withoutTimeout(hooks.SessionStart), [...theirs.SessionStart, { matcher: 'startup|resume|clear|compact', hooks: [ours('session-start.mjs')] }], round);
+    assert.deepEqual(withoutTimeout(hooks.Stop), [...theirs.Stop, { hooks: [ours('stop-check.mjs')] }], round);
+    assert.deepEqual(withoutTimeout(hooks.UserPromptSubmit), [{ hooks: [ours('prompt-sync.mjs')] }], round);
+    assert.deepEqual(hooks.PreToolUse, [], 'an empty list under another event is the person\'s');
+    assert.equal(statSync(settingsPath).mode & 0o777, 0o666, 'the mode is the one the file had');
+  }
+  for (const round of ['once', 'twice']) {
+    const removed = run('--uninstall');
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.deepEqual(read(), theirs, `uninstall ${round} leaves exactly what was theirs`);
+    assert.equal(statSync(settingsPath).mode & 0o777, 0o666);
+  }
+});
+
+test('when the settings file cannot be written the installer says so, changes nothing and leaves no temp file behind', () => {
+  const other = join(root, 'proj-read-only');
+  const claudeDir = join(other, '.claude');
+  mkdirSync(claudeDir, { recursive: true });
+  ok(['init', '-q', '-b', 'main'], other);
+  const settingsPath = join(claudeDir, 'settings.local.json');
+  const before = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }, null, 2) + '\n';
+  writeFileSync(settingsPath, before);
+  chmodSync(claudeDir, 0o555);
+  try {
+    const refused = spawnSync(process.execPath, [join(hubClone, 'scripts', 'install-hooks.mjs'), other], { encoding: 'utf8', env });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr + refused.stdout, /Could not write .*settings\.local\.json/);
+    assert.doesNotMatch(refused.stderr, /\n\s+at /, 'a sentence, not a stack trace');
+    assert.equal(readFileSync(settingsPath, 'utf8'), before);
+    assert.deepEqual(readdirSync(claudeDir), ['settings.local.json']);
+  } finally {
+    chmodSync(claudeDir, 0o755);
+  }
 });
 
 test('a commit returns at once, and pre-push refuses a bot identity with the exact fix, then lets the fixed commit through', () => {
