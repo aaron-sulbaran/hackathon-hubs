@@ -409,7 +409,8 @@ function checkNeeds({ board }: HomeInput): HomeNeed[] {
       kind: "check" as const,
       id: gate.id,
       sentence: withFullStop(`${READY_TO_CHECK}: ${oneLine(gate.title)}`),
-      small: [readySaidBy(board, ready), lookFor(gate)].filter(Boolean).join(" "),
+      // What to look for starts on a line of its own; the row's small text keeps line breaks.
+      small: [readySaidBy(board, ready), lookFor(gate)].filter(Boolean).join("\n"),
       field: null,
       keys: [KEY.pass, KEY.fail],
     }));
