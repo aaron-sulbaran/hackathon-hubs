@@ -1,4 +1,4 @@
-import { SETUP_AGENT } from "@/lib/hub/schema.mjs";
+import { clip, oneLine, SETUP_AGENT, TEXT_MAX, TITLE_MAX } from "@/lib/hub/schema.mjs";
 import { refTitle } from "./feed";
 import { formatStamp, formatTime } from "./format";
 import { firstName } from "./people";
@@ -42,6 +42,20 @@ const REJECTED = "Rejected";
 function nameOf(board: Board, id: string): string {
   const person = board.people.find((candidate) => candidate.id === id);
   return firstName(person?.name ?? id);
+}
+
+function isOnTheTeam(board: Board, id: string): boolean {
+  return board.people.some((person) => person.id === id);
+}
+
+/** A date that is missing or did not parse is not known. */
+function knownDate(ms: number | null): number | null {
+  return ms !== null && Number.isFinite(ms) ? ms : null;
+}
+
+/** Breaks a tie between two rows of one moment. */
+function byId(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
 /** Ends with one full stop; text that already ends a sentence is left as it is. */
@@ -194,7 +208,9 @@ function runningClock(nowMs: number, startMs: number | null, deadlineMs: number)
 }
 
 export function homeClock(input: HomeInput): HomeClock {
-  const { board, nowMs, startMs, deadlineMs } = input;
+  const { board, nowMs } = input;
+  const startMs = knownDate(input.startMs);
+  const deadlineMs = knownDate(input.deadlineMs);
   if (deadlineMs === null) {
     if (startMs === null) return datesAskedClock(BOTH_DATES_ASKED);
     return nowMs < startMs ? beforeClock(nowMs, startMs, null) : datesAskedClock(DEADLINE_ASKED);
@@ -237,7 +253,9 @@ const NEEDS_SHOWN = 4;
 const SUBMITTED_ASKED_BEFORE_MS = 2 * MINUTES_AN_HOUR * MINUTE_MS;
 const SUBMITTED_ASKED_AFTER_MS = 12 * MINUTES_AN_HOUR * MINUTE_MS;
 
-function submittedNeeds({ board, nowMs, deadlineMs }: HomeInput): HomeNeed[] {
+function submittedNeeds(input: HomeInput): HomeNeed[] {
+  const { board, nowMs } = input;
+  const deadlineMs = knownDate(input.deadlineMs);
   if (deadlineMs === null || board.submission) return [];
   if (nowMs < deadlineMs - SUBMITTED_ASKED_BEFORE_MS || nowMs >= deadlineMs + SUBMITTED_ASKED_AFTER_MS) return [];
   return [{ kind: "submitted", id: "submitted", sentence: "Is the project submitted?", small: "Press it once the form says it was received.", field: null, keys: [KEY.submitted] }];
@@ -250,27 +268,46 @@ function connectNeeds({ board, nowMs, who }: HomeInput): HomeNeed[] {
   return [{ kind: "connect", id: "connect", sentence: "Connect your coding agent to the hub.", small: "One paste, about five minutes.", field: null, keys: [KEY.connect] }];
 }
 
-/** The latest block on the item. */
-function blockedAtMs(item: Item): number {
-  const blocks = item.history.filter((event) => event.type === "item.block").map((event) => Date.parse(event.at));
-  return blocks.length > 0 ? Math.max(...blocks) : Date.parse(item.updatedAt);
+function latestBlock(item: Item): HubEvent | null {
+  return item.history
+    .filter((event) => event.type === "item.block")
+    .reduce<HubEvent | null>((latest, event) => (latest === null || Date.parse(event.at) > Date.parse(latest.at) ? event : latest), null);
 }
 
-/** The person the block names; when it names nobody or the team, everybody but the owner. With nobody chosen, everybody. */
-function isTheOneToHelp(item: Item, who: string | null): boolean {
+function blockedAtMs(item: Item): number {
+  return Date.parse(latestBlock(item)?.at ?? item.updatedAt);
+}
+
+/** Who is waiting: the item's owner, and for an item nobody owns, whoever posted the block. */
+function blockedPerson(item: Item): string {
+  return item.owner || (latestBlock(item)?.by ?? item.createdBy);
+}
+
+/** A block or a question that names nobody, the team, or somebody who is not on the team is for the team. */
+function isForTheTeam(board: Board, named: string | null): boolean {
+  return named === null || named === TEAM || !isOnTheTeam(board, named);
+}
+
+/** The person the block names; when it is for the team, everybody but the owner. With nobody chosen, everybody. */
+function isTheOneToHelp(board: Board, item: Item, who: string | null): boolean {
   if (who === null) return true;
-  const namesNobody = item.needs === null || item.needs === TEAM;
-  return namesNobody ? item.owner !== who : item.needs === who;
+  return isForTheTeam(board, item.needs) ? item.owner !== who : item.needs === who;
+}
+
+function blockedSentence(board: Board, item: Item): string {
+  const blocker = oneLine(item.blocker);
+  return [`${nameOf(board, blockedPerson(item))} is blocked on ${oneLine(item.title)}.`, blocker && withFullStop(blocker)].filter(Boolean).join(" ");
 }
 
 function blockedNeeds({ board, who }: HomeInput): HomeNeed[] {
   return board.items
-    .flatMap((item) => (item.lane !== "done" && item.owner && item.blocker && isTheOneToHelp(item, who) ? [{ item, owner: item.owner, blocker: item.blocker, atMs: blockedAtMs(item) }] : []))
-    .sort((a, b) => a.atMs - b.atMs)
-    .map(({ item, owner, blocker, atMs }) => ({
+    .filter((item) => item.lane !== "done" && Boolean(item.blocker) && isTheOneToHelp(board, item, who))
+    .map((item) => ({ item, atMs: blockedAtMs(item) }))
+    .sort((a, b) => a.atMs - b.atMs || byId(a.item, b.item))
+    .map(({ item, atMs }) => ({
       kind: "blocked" as const,
       id: item.id,
-      sentence: `${nameOf(board, owner)} is blocked on ${item.title}. ${withFullStop(blocker)}`,
+      sentence: blockedSentence(board, item),
       small: formatTime(atMs),
       field: null,
       keys: [KEY.done],
@@ -278,22 +315,24 @@ function blockedNeeds({ board, who }: HomeInput): HomeNeed[] {
 }
 
 function oldestFirst(a: Question, b: Question): number {
-  return Date.parse(a.askedAt) - Date.parse(b.askedAt);
+  return Date.parse(a.askedAt) - Date.parse(b.askedAt) || byId(a, b);
 }
 
 /** The ones asked of this person before the ones asked of the team; with nobody chosen, every open one. */
-function questionsFor(open: Question[], who: string | null): Question[] {
+function questionsFor(board: Board, open: Question[], who: string | null): Question[] {
   if (who === null) return [...open].sort(oldestFirst);
   const unanswered = open.filter((question) => !question.answers.some((answer) => answer.by === who));
-  return [...unanswered.filter((question) => question.for === who).sort(oldestFirst), ...unanswered.filter((question) => question.for === TEAM).sort(oldestFirst)];
+  const askedOfThem = unanswered.filter((question) => question.for === who);
+  const askedOfTheTeam = unanswered.filter((question) => question.for !== who && isForTheTeam(board, question.for));
+  return [...askedOfThem.sort(oldestFirst), ...askedOfTheTeam.sort(oldestFirst)];
 }
 
 function questionNeeds({ board, who, quietQuestion }: HomeInput): HomeNeed[] {
   const open = board.questions.filter((question) => question.status === "open" && !quietQuestion?.(question.title));
-  return questionsFor(open, who).map((question) => ({
+  return questionsFor(board, open, who).map((question) => ({
     kind: "question" as const,
     id: question.id,
-    sentence: question.title,
+    sentence: oneLine(question.title),
     small: `Asked by ${nameOf(board, question.askedBy)}, ${formatTime(Date.parse(question.askedAt))}`,
     field: "Your answer",
     keys: [KEY.send],
@@ -301,14 +340,14 @@ function questionNeeds({ board, who, quietQuestion }: HomeInput): HomeNeed[] {
 }
 
 function proposedBy(board: Board, decision: Decision): string {
-  return [`Proposed by ${nameOf(board, decision.proposedBy)}.`, decision.why.trim()].filter(Boolean).join(" ");
+  return [`Proposed by ${nameOf(board, decision.proposedBy)}.`, oneLine(decision.why)].filter(Boolean).join(" ");
 }
 
 function decisionNeeds({ board }: HomeInput): HomeNeed[] {
   return board.decisions
     .filter((decision) => decision.status === "proposed")
-    .sort((a, b) => Date.parse(a.proposedAt) - Date.parse(b.proposedAt))
-    .map((decision) => ({ kind: "decision" as const, id: decision.id, sentence: decision.title, small: proposedBy(board, decision), field: null, keys: [KEY.accept, KEY.reject] }));
+    .sort((a, b) => Date.parse(a.proposedAt) - Date.parse(b.proposedAt) || byId(a, b))
+    .map((decision) => ({ kind: "decision" as const, id: decision.id, sentence: oneLine(decision.title), small: proposedBy(board, decision), field: null, keys: [KEY.accept, KEY.reject] }));
 }
 
 // The page shows the first four, so this order decides what is hidden.
@@ -364,24 +403,51 @@ export interface HomePerson {
   overlaps: string[];
 }
 
-const TOOL_NAMES: Record<string, string> = { "claude-code": "Claude Code", cursor: "Cursor", codex: "Codex", gemini: "Gemini", muse: "Muse" };
+const TOOL_NAMES = new Map([
+  ["claude-code", "Claude Code"],
+  ["cursor", "Cursor"],
+  ["codex", "Codex"],
+  ["gemini", "Gemini"],
+  ["muse", "Muse"],
+]);
 
 /** The item the state is about, else an item of theirs in flight, else what they are here for. */
 function taskOf(board: Board, person: Person, itemId: string | null): string | null {
   const about = itemId === null ? undefined : board.items.find((item) => item.id === itemId);
-  if (about) return about.title;
+  if (about) return oneLine(about.title);
   const inFlight = board.items
     .filter((item) => item.lane === "in_flight" && item.owner === person.id)
     .reduce<Item | null>((latest, item) => (latest === null || Date.parse(item.updatedAt) > Date.parse(latest.updatedAt) ? item : latest), null);
-  return inFlight?.title ?? (person.focus || null);
+  return inFlight ? oneLine(inFlight.title) : person.focus || null;
 }
 
 /** A file somebody else has open too before the first of the list, and how many more there are. */
-function shownFile(pulse: Pulse, shared: Overlap[]): string | null {
-  const file = pulse.files.find((candidate) => shared.some((overlap) => overlap.repo === pulse.repo && overlap.file === candidate)) ?? pulse.files[0];
+function shownFile(files: string[], shared: string[]): string | null {
+  const file = files.find((candidate) => shared.includes(candidate)) ?? files[0];
   if (file === undefined) return null;
-  const more = pulse.files.length - 1;
+  const more = files.length - 1;
   return more > 0 ? `${file} and ${more} more` : file;
+}
+
+interface SharedFile {
+  file: string;
+  /** The first names of the others who have it open. */
+  others: string;
+}
+
+/** What the person shares with others in the repo of the pulse their row shows: the same path in another repo is not the same file. */
+function sharedFiles(board: Board, overlaps: Overlap[], pulse: Pulse | undefined, id: string): SharedFile[] {
+  if (!pulse) return [];
+  return overlaps
+    .filter((overlap) => overlap.repo === pulse.repo && overlap.people.includes(id))
+    .map((overlap) => ({
+      file: oneLine(overlap.file),
+      others: overlap.people
+        .filter((other) => other !== id)
+        .map((other) => nameOf(board, other))
+        .join(" and "),
+    }))
+    .filter((shared) => shared.file !== "");
 }
 
 /** What the person's agent last called itself, in a post or in a pulse. */
@@ -401,12 +467,8 @@ export function homePeople(input: HomeInput): HomePerson[] {
     const state = states.get(person.id);
     if (!state) return [];
     const pulse = pulses.find((candidate) => candidate.by === person.id);
-    const shared = overlaps.filter((overlap) => overlap.people.includes(person.id));
-    const sameFileAs = (overlap: Overlap) =>
-      overlap.people
-        .filter((id) => id !== person.id)
-        .map((id) => nameOf(board, id))
-        .join(" and ");
+    const files = (pulse?.files ?? []).map((file) => oneLine(file)).filter(Boolean);
+    const shared = sharedFiles(board, overlaps, pulse, person.id);
     return [
       {
         id: person.id,
@@ -414,12 +476,15 @@ export function homePeople(input: HomeInput): HomePerson[] {
         state: state.state,
         words: state.words,
         task: taskOf(board, person, state.itemId),
-        branch: pulse?.branch ?? null,
-        file: pulse ? shownFile(pulse, shared) : null,
-        files: pulse?.files ?? [],
+        branch: oneLine(pulse?.branch) || null,
+        file: shownFile(
+          files,
+          shared.map(({ file }) => file),
+        ),
+        files,
         tool: toolName(agentOf(board, person.id, pulse)),
         cable: cableAt(index) ?? FIRST_CABLE,
-        overlaps: shared.map((overlap) => `Same file as ${sameFileAs(overlap)}: ${overlap.file}`),
+        overlaps: shared.map(({ file, others }) => `Same file as ${others}: ${file}`),
       },
     ];
   });
@@ -460,45 +525,46 @@ export const NO_POSTS = "No posts yet. The first one appears when someone connec
 const POSTS_SHOWN = 6;
 
 /** The word for what happened. A type that is not here reads as its title, as posted. */
-const POST_WORD: Record<string, string> = {
-  "item.add": "New",
-  "item.claim": "Picked up",
-  "item.update": "Updated",
-  "item.done": "Done",
-  "item.block": "Blocked",
-  "question.ask": "Asked",
-  "question.answer": "Answered",
-  "question.settle": "Settled",
-  "decision.propose": "Proposed",
-  "decision.accept": ACCEPTED,
-  "decision.reject": REJECTED,
-  "gate.add": "New check",
-  "gate.propose": "Ready to check",
-  "gate.pass": "Passed",
-  "gate.fail": "Failed",
-  "kb.update": "Handbook",
-  "script.edit": "Pitch",
-  "session.start": "Started",
-  "session.end": "Stopped",
-};
+const POST_WORD = new Map([
+  ["item.add", "New"],
+  ["item.claim", "Picked up"],
+  ["item.update", "Updated"],
+  ["item.done", "Done"],
+  ["item.block", "Blocked"],
+  ["question.ask", "Asked"],
+  ["question.answer", "Answered"],
+  ["question.settle", "Settled"],
+  ["decision.propose", "Proposed"],
+  ["decision.accept", ACCEPTED],
+  ["decision.reject", REJECTED],
+  ["gate.add", "New check"],
+  ["gate.propose", "Ready to check"],
+  ["gate.pass", "Passed"],
+  ["gate.fail", "Failed"],
+  ["kb.update", "Handbook"],
+  ["script.edit", "Pitch"],
+  ["session.start", "Started"],
+  ["session.end", "Stopped"],
+]);
 
 const SAYS_ITS_TITLE = ["kb.update", "script.edit"];
 
-/** The settled answer, as the fold reads it. */
-function settledAnswer(event: HubEvent): string {
-  const answer = event.data.answer;
-  return typeof answer === "string" ? answer : (event.text ?? event.title);
+/** The title of what a post is about, in one line. */
+function thingOf(board: Board, ref: string | undefined): string | null {
+  return oneLine(refTitle(board, ref)) || null;
 }
 
 function postText(board: Board, event: HubEvent): string {
-  const word = POST_WORD[event.type];
-  if (word === undefined) return event.title;
-  if (SAYS_ITS_TITLE.includes(event.type)) return `${word}: ${event.title}`;
-  if (event.type === "question.answer") return `${word}: ${event.text || event.title}`;
-  if (event.type === "question.settle") return `${word}: ${settledAnswer(event)}`;
-  const thing = refTitle(board, event.ref) ?? event.title;
+  const title = oneLine(event.title);
+  const word = POST_WORD.get(event.type);
+  if (word === undefined) return title;
+  if (SAYS_ITS_TITLE.includes(event.type)) return `${word}: ${title}`;
+  const ownSentence = oneLine(event.text) || title;
+  if (event.type === "question.answer") return `${word}: ${ownSentence}`;
+  // The settled answer, as the fold reads it: data.answer, else the text, else the title.
+  if (event.type === "question.settle") return `${word}: ${oneLine(event.data.answer) || ownSentence}`;
+  const thing = thingOf(board, event.ref) ?? title;
   const line = `${word}: ${thing}`;
-  const ownSentence = event.text || event.title;
   return ownSentence === thing || ownSentence === line ? line : `${withFullStop(line)} ${ownSentence}`;
 }
 
@@ -513,7 +579,7 @@ function postOf(board: Board, event: HubEvent): HomePost {
     text: postText(board, event),
     name,
     ref: event.ref ?? null,
-    about: refTitle(board, event.ref),
+    about: thingOf(board, event.ref),
   };
 }
 
@@ -543,7 +609,8 @@ const NOTHING_LEFT = "Nothing left on the schedule.";
 
 /** The next four entries, and the sentence that stands there instead when there is none. */
 export function homeSchedule(input: HomeInput): { rows: HomeScheduleRow[]; empty: string | null } {
-  const { board, nowMs, startMs } = input;
+  const { board, nowMs } = input;
+  const startMs = knownDate(input.startMs);
   const agenda = input.agenda ?? [];
   const next = upcoming(agenda, nowMs, SCHEDULE_ROWS);
   if (next.length === 0) return { rows: [], empty: agenda.length === 0 ? NO_SCHEDULE : NOTHING_LEFT };
@@ -641,23 +708,36 @@ export interface HomeAct {
 // The key says "Mark as done", but the post must not say the item is done: that would read as if the work were finished.
 const UNBLOCKED = "Unblocked. What it was waiting for is done.";
 
+/**
+ * What was typed as a post's title, after the hub's own words before it. Words that fit stay as they are.
+ * Words that do not are clipped as the tool's splitTitle does it, with the whole in the text. Null for nothing typed.
+ */
+function typedTitle(before: string, typed: string): Pick<HomeAct, "title" | "text"> | null {
+  const whole = typed.trim();
+  const inOneLine = oneLine(whole);
+  if (inOneLine === "") return null;
+  const firstLine = oneLine(whole.split("\n")[0]) || inOneLine;
+  if (firstLine === inOneLine && before.length + inOneLine.length <= TITLE_MAX) return { title: `${before}${inOneLine}` };
+  return { title: clip(`${before}${firstLine}`, TITLE_MAX), text: clip(`${before}${whole}`, TEXT_MAX) };
+}
+
 /** What pressing a key of a "Needs you" row posts, and the line that stays under the heading afterwards. Null for a key that posts nothing. */
 export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: string): { post: HomeAct; said: string } | null {
   if (!need.keys.includes(key)) return null;
   const { board, nowMs } = input;
   if (need.kind === "blocked" && key === KEY.done) {
-    const owner = board.items.find((item) => item.id === need.id)?.owner;
-    if (!owner) return null;
-    return { post: { type: "item.update", ref: need.id, title: UNBLOCKED, data: { lane: "in_flight" } }, said: `Marked as done. ${nameOf(board, owner)}’s agent reads it before its next step.` };
+    const item = board.items.find((candidate) => candidate.id === need.id);
+    if (!item) return null;
+    return { post: { type: "item.update", ref: need.id, title: UNBLOCKED, data: { lane: "in_flight" } }, said: `Marked as done. ${nameOf(board, blockedPerson(item))}’s agent reads it before its next step.` };
   }
   if (need.kind === "question" && key === KEY.send) {
-    const answer = (typed ?? "").trim();
-    return answer ? { post: { type: "question.answer", ref: need.id, title: answer }, said: "Sent to the team." } : null;
+    const answer = typedTitle("", typed ?? "");
+    return answer ? { post: { type: "question.answer", ref: need.id, ...answer }, said: "Sent to the team." } : null;
   }
   if (need.kind === "decision" && (key === KEY.accept || key === KEY.reject)) {
-    const title = board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence;
+    const title = oneLine(board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence);
     const said = `${key === KEY.accept ? ACCEPTED : REJECTED}: ${title}`;
-    return { post: { type: key === KEY.accept ? "decision.accept" : "decision.reject", ref: need.id, title: said }, said };
+    return { post: { type: key === KEY.accept ? "decision.accept" : "decision.reject", ref: need.id, title: clip(said, TITLE_MAX) }, said };
   }
   if (need.kind === "submitted" && key === KEY.submitted) {
     return { post: { type: "submission.mark", title: "Marked the project as submitted." }, said: `Marked as submitted at ${formatTime(nowMs)}.` };
@@ -670,14 +750,17 @@ export function takeBackPost(): HomeAct {
   return { type: "submission.clear", title: "Took back the submitted mark." };
 }
 
-/** A note for one teammate's agent, from the row of that teammate. */
-export function agentNotePost(name: string, text: string): HomeAct {
-  return { type: "note", title: `For ${name}’s agent: ${text}` };
+/** A note for one teammate's agent, from the row of that teammate. Null when nothing was typed. */
+export function agentNotePost(name: string, text: string): HomeAct | null {
+  const note = typedTitle(`For ${name}’s agent: `, text);
+  return note ? { type: "note", ...note } : null;
 }
 
-/** A reply to a post. */
-export function replyPost(post: Pick<HomePost, "name" | "ref">, text: string): HomeAct {
-  return post.ref ? { type: "comment", ref: post.ref, title: text } : { type: "note", title: `To ${post.name}: ${text}` };
+/** A reply to a post: a comment on what the post was about, else a note to who posted it. Null when nothing was typed. */
+export function replyPost(post: Pick<HomePost, "name" | "ref">, text: string): HomeAct | null {
+  const reply = typedTitle(post.ref ? "" : `To ${post.name}: `, text);
+  if (!reply) return null;
+  return post.ref ? { type: "comment", ref: post.ref, ...reply } : { type: "note", ...reply };
 }
 
 // ---------- sentences for when something is wrong ----------
@@ -699,8 +782,9 @@ export function headerLine(input: HomeInput): string {
 
 /** The tool an agent runs in, as people write it; anything not on the short list as posted. */
 export function toolName(agent: string | null | undefined): string | null {
-  if (!agent) return null;
-  return TOOL_NAMES[agent] ?? agent;
+  const posted = oneLine(agent);
+  if (posted === "") return null;
+  return TOOL_NAMES.get(posted) ?? posted;
 }
 
 /** The board's clock: the real time, or HUB_NOW when the board runs on a local folder and never on a deployment. */
