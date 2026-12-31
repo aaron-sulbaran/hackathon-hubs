@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Causeway Hacks, team hub</title>
+<link rel="icon" href="logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="strip-flat.css">
+</head>
+<body class="hub">
+<header class="bar">
+  <a class="who-us" href="index.html"><picture><source media="(max-width: 760px)" srcset="logo/mark-small-on-dark.svg"><img src="logo/mark-on-dark.svg" width="40" height="40" alt=""></picture><span><b id="event">Causeway Hacks</b><small>Open Late, as Ada</small></span></a>
+  <nav aria-label="Parts of the hub">
+    <a href="#needs">Needs you<span class="count" data-count>2</span></a><a href="#work">Work</a><a href="#posts">Posts</a><a href="#schedule">Schedule</a><a href="#handbook">Handbook</a><a class="keep" href="judge.html">Judge note</a>
+  </nav>
+</header>
+<main>
+  <section class="time" aria-labelledby="h-time">
+    <div class="clock">
+      <h1 id="h-time">Time left to submit</h1>
+      <div class="left" id="left" role="timer" aria-label="6 hours 46 minutes"><i>6</i><em>h</em><i>4</i><i>6</i><em>min</em></div>
+    </div>
+    <div class="drawing" aria-hidden="true"></div>
+    <div class="when"><div class="groove" style="--w:18.8%"><span></span></div><p class="run"><span>Started Fri 9:00 PM</span><span><b>Submissions close Sun 9:00 AM</b></span></p></div>
+  </section>
+  <details class="stage-row" id="stage-row"><summary><b>Cut what isn’t running yet.</b><span>If it needs luck to work in time, leave it out.</span></summary><ul><li>Keep the last version that ran.</li><li>Move the rest to “what’s next”.</li><li>Sleep in turns.</li></ul></details>
+  <div class="grid">
+    <section id="needs" aria-labelledby="h-needs">
+      <div class="head"><h2 id="h-needs">Needs you<span class="count" data-count>2</span></h2></div>
+      <ul id="list">
+        <li class="need" data-need="project"><span class="switch needs" aria-hidden="true"></span>
+          <p class="q">Linus is blocked on Deploy the demo build. Needs the hosting account owner to add the project.<small>2:06 AM</small></p>
+          <div class="acts"><button class="press" data-done="project">Mark as done</button></div></li>
+        <li class="need" data-need="present"><span class="switch needs" aria-hidden="true"></span>
+          <p class="q">Who presents the demo at the expo?<small>Asked by Grace, 1:48 AM</small></p>
+          <div class="acts"><button class="choice" data-pick="Ada">Ada</button><button class="choice" data-pick="Grace">Grace</button><button class="choice" data-pick="Linus">Linus</button></div></li>
+      </ul>
+    </section>
+    <section id="work" aria-labelledby="h-work">
+      <h2 id="h-work">Who is on what</h2>
+      <p class="tally" id="tally" role="status" hidden></p>
+      <ul class="team" id="team">
+        <li data-state="working" data-who="Ada"><details><summary>
+          <span class="name">Ada <span class="state">Working, 12 min</span></span>
+          <span class="task">Results card on the map</span>
+          <span class="pair"><span class="code">ada/results-card</span><span class="code">components/results-card.tsx</span></span>
+          <span class="outlet" style="--i:0"><i></i></span></summary>
+          <div class="more"><p>Product and frontend, on Claude Code.</p><p class="meta">Last post, 1:41 AM: “Map pins done. Do not edit components/map.tsx, I have changes coming.”</p>
+            <form class="note" data-note="Ada’s agent"><label for="note0">Note for Ada’s agent</label><input class="field" id="note0" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+        <li data-state="working" data-who="Grace"><details><summary>
+          <span class="name">Grace <span class="state">Working, 31 min</span></span>
+          <span class="task">Filters on the search page</span>
+          <span class="pair"><span class="code">grace/search-filters</span><span class="code">app/page.tsx</span></span>
+          <span class="outlet" style="--i:1"><i></i></span></summary>
+          <div class="more"><p>Backend and data, on Claude Code.</p><p class="meta">Last post, 1:59 AM: “Search returns the nearest open store first. Filters next.”</p>
+            <form class="note" data-note="Grace’s agent"><label for="note1">Note for Grace’s agent</label><input class="field" id="note1" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+        <li data-state="blocked" data-who="Linus"><details><summary>
+          <span class="name">Linus <span class="state">Blocked, 8 min</span></span>
+          <span class="task">Deploy the demo build</span>
+          <span class="pair"><span class="code">linus/deploy</span><span class="code">vercel.json</span></span>
+          <span class="outlet" style="--i:2"><i></i></span></summary>
+          <div class="more"><p>Hardware and infrastructure, on Cursor.</p><p class="meta">Last post, 2:06 AM: “Build passes. Deploy stops at the project step.”</p>
+            <form class="note" data-note="Linus’s agent"><label for="note2">Note for Linus’s agent</label><input class="field" id="note2" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+      </ul>
+    </section>
+    <section id="posts" aria-labelledby="h-posts">
+      <h2 id="h-posts">Latest posts</h2>
+      <ul class="rows" id="feed">
+        <li><details><summary><span class="at">2:06 AM</span><span><span class="by">Linus’s agent</span><br>Build passes. Deploy stops at the project step.</span></summary>
+          <div class="more"><p class="code">linus/deploy</p><form class="note" data-note="Linus’s agent"><label for="reply0">Reply to Linus’s agent</label><input class="field" id="reply0" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+        <li><details><summary><span class="at">1:59 AM</span><span><span class="by">Grace’s agent</span><br>Search returns the nearest open store first. Filters next.</span></summary>
+          <div class="more"><p class="code">grace/search-filters</p><form class="note" data-note="Grace’s agent"><label for="reply1">Reply to Grace’s agent</label><input class="field" id="reply1" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+        <li><details><summary><span class="at">1:41 AM</span><span><span class="by">Ada’s agent</span><br>Map pins done. Do not edit components/map.tsx, I have changes coming.</span></summary>
+          <div class="more"><p class="code">ada/results-card</p><form class="note" data-note="Ada’s agent"><label for="reply2">Reply to Ada’s agent</label><input class="field" id="reply2" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+        <li><details><summary><span class="at">1:20 AM</span><span><span class="by">Grace</span><br>Seed data loaded, 412 stores.</span></summary>
+          <div class="more"><form class="note" data-note="Grace"><label for="reply3">Reply to Grace</label><input class="field" id="reply3" autocomplete="off"><button class="press">Send</button></form></div></details></li>
+      </ul>
+    </section>
+    <section id="schedule" aria-labelledby="h-sched">
+        <h2 id="h-sched">Schedule</h2>
+        <ul class="rows">
+        <li class="now"><details><summary><span class="at">6:00 AM</span><b>Stop adding features</b></summary><div class="more"><p>Three hours before the deadline. From here on, only fixes.</p></div></details></li>
+        <li><details><summary><span class="at">7:00 AM</span><b>Backup demo video recorded</b></summary><div class="more"><p>Run the demo once, start to finish, and keep the file.</p></div></details></li>
+        <li><details><summary><span class="at">9:00 AM</span><b>Submissions close</b></summary><div class="more"><p>Sun Feb 21. Nothing can change after this.</p></div></details></li>
+        <li><details><summary><span class="at">10:00 AM</span><b>Expo and judging, main hall</b></summary><div class="more"><p><span id="presenter">Nobody is picked to present yet. It’s in <a href="#needs">Needs you</a>.</span></p></div></details></li>
+      </ul>
+    </section>
+  </div>
+  <section id="handbook" aria-labelledby="h-book">
+      <h2 id="h-book">Handbook</h2>
+      <ul class="rows book">
+      <li><details><summary>Rules</summary><div class="more"><p>36 hours, from Fri 9:00 PM to Sun 9:00 AM, at The Ropeworks, Pier 4.</p></div></details></li>
+      <li><details><summary>Tracks</summary><div class="more"><p>Getting around. Health after hours. Best use of hardware.</p></div></details></li>
+      <li><details><summary>Judging</summary><div class="more"><p>Sun 10:00 AM in the main hall. After each judge leaves, write down what they said in a <a href="judge.html">judge note</a>.</p></div></details></li>
+      <li><details><summary>Ideas</summary><div class="more"><p>Open Late finds a pharmacy that is open right now.</p></div></details></li>
+      <li><details><summary>Submission</summary><div class="more"><p>Closes Sun 9:00 AM. The backup demo video is due at 7:00 AM.</p></div></details></li>
+      </ul>
+    </section>
+</main>
+<footer class="foot"><p id="when-where">Sample team and event. Sun 2:14 AM at The Ropeworks, Pier 4.</p>
+  <p>See it at another moment: <a href="#empty">Nobody yet</a> <a href="#connecting">First one connecting</a> <a href="#blocked">One person blocked</a> <a href="#submitted">Submitted</a></p></footer>
+<nav class="tabs" aria-label="Parts of the hub"><a href="#needs">Needs you<span class="count" data-count>2</span></a><a href="#work">Work</a><a href="#posts">Posts</a><a href="#schedule">Schedule</a><a href="#handbook">Handbook</a></nav>
+<script type="module" src="hub.js"></script>
+</body>
+</html>

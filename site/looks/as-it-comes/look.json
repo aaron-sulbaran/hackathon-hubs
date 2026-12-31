@@ -1,0 +1,11 @@
+{
+  "typeface": "Archivo",
+  "colors": {
+    "ground": "#FFE600",
+    "body": "#FFFCF4",
+    "ink": "#F1EEE4",
+    "live": "#FFE600",
+    "base": "#23221F",
+    "hubGround": "#1F1F1D"
+  }
+}

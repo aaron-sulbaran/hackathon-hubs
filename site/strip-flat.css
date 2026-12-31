@@ -1,0 +1,31 @@
+/* The strip with no 3D: one drawn outlet to a row, in the look's own colors. Same place and size as the live strip,
+   so the live one can fade in over it. States: none, working, quiet, blocked, done (data-state on the row). */
+.flat .outlet { background: none; visibility: visible; }
+.flat .outlet::before, .flat .team li:last-of-type .outlet::after { content: none; background: none; }
+.flat .outlet i { display: none; }
+.flat .outlet .board { position: absolute; left: 6.7%; width: 50%; top: 0; bottom: 0; background: var(--body); }
+.flat .team li:first-of-type .outlet .board { top: calc(18px * var(--s)); border-top-left-radius: calc(8px * var(--s)); border-top-right-radius: calc(8px * var(--s)); --cut: 18px; }
+.flat .team li:last-of-type .outlet .board { bottom: auto; height: calc(86.5px * var(--s) + 20px - (5px + var(--cut, 0px)) * var(--s)); border-bottom-left-radius: calc(8px * var(--s)); border-bottom-right-radius: calc(8px * var(--s)); box-shadow: 0 calc(15px * var(--s)) 0 color-mix(in oklab, var(--body) 72%, #000); }
+.flat .outlet svg { position: absolute; left: 0; top: 0; width: 100%; height: auto; overflow: visible; }
+.flat .rocker { fill: #161513; } .flat .lamp { fill: #45443C; }
+.flat .face { fill: none; stroke: var(--body-line); stroke-width: 2; } .flat .slots { fill: #0B0B0A; } .flat .team li:not([data-state="none"]) .slots { display: none; }
+.flat .plug path { fill: var(--cable); } .flat .plug .shade { fill: none; stroke: rgb(0 0 0 / .3); stroke-width: 1.4; } .flat .plug .cord { fill: none; stroke: var(--cable); stroke-width: 9; stroke-linecap: round; } .flat .plug .rib { fill: none; stroke: rgb(0 0 0 / .28); stroke-width: 1.6; }
+.flat [data-state="none"] .plug { display: none; }
+.flat [data-state="working"] .lamp, .flat [data-state="done"] .lamp { fill: var(--live-core); filter: drop-shadow(0 0 3px var(--live)); }
+.flat [data-state="blocked"] .lamp { fill: #FF6A00; filter: drop-shadow(0 0 3px #FF6A00); }
+/* The small switch in "Needs you", drawn: orange asks, lit is settled, dark is off. */
+.flat .switch { position: relative; background: none; animation: none !important; --lamp: #45443C; }
+.flat .switch::before { content: ""; position: absolute; left: 10%; top: 17%; width: 76%; height: 62%; border-radius: 4px; background: var(--body); box-shadow: 0 4px 0 color-mix(in oklab, var(--body) 72%, #000); }
+.flat .switch::after { content: ""; position: absolute; left: 21%; top: 30%; width: 54%; height: 36%; border-radius: 3px; background: linear-gradient(var(--lamp), var(--lamp)) 50% 50% / 56% 4px no-repeat, #161513; }
+.flat .switch.needs { --lamp: #FF6A00; } .flat .switch.on, .flat .follow input:checked ~ .switch { --lamp: var(--live-core); }
+
+/* The connect screen with no 3D: the same outlet drawn large. Put it in .stage, set data-step on the body. */
+.flat-connect { position: absolute; inset: 0; overflow: hidden; }
+.flat-connect svg { position: absolute; width: 54%; right: 1%; bottom: 13%; height: auto; overflow: visible; }
+.flat-connect .plate { fill: var(--body); } .flat-connect .side { fill: color-mix(in oklab, var(--body) 72%, #000); } .flat-connect .under { fill: var(--foot); }
+.flat-connect .rocker { fill: #161513; } .flat-connect .lamp { fill: #45443C; transition: fill .1s .16s; } .flat-connect .face { fill: none; stroke: var(--body-line); stroke-width: 5; } .flat-connect .slots { fill: #0B0B0A; }
+.flat-connect .plug { transition: transform .26s cubic-bezier(.5, 0, .9, .6); transform: translate(200px, 44px); } .flat-connect .plug .body { fill: var(--cable); } .flat-connect .plug .shade { fill: none; stroke: rgb(0 0 0 / .3); stroke-width: 3.5; } .flat-connect .cord { fill: none; stroke: var(--cable); stroke-width: 24; stroke-linecap: round; }
+.flat-connect .flag { fill: #FBF6EA; } .flat-connect text { font: 800 40px Archivo, sans-serif; fill: #141412; text-anchor: middle; }
+[data-step="waiting"] .flat-connect .plug { transform: translate(96px, 0); } [data-step="connected"] .flat-connect .plug { transform: none; } [data-step="connected"] .flat-connect .lamp { fill: var(--live-core); } .flat-connect .slots { transition: opacity .01s .2s; } [data-step="connected"] .flat-connect .slots { opacity: 0; }
+@media (max-width: 760px) { .flat-connect svg { width: 94%; right: 3%; bottom: 15%; } }
+@media (prefers-reduced-motion: reduce) { .flat-connect * { transition: none !important; } }

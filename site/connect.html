@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect your agent, Causeway Hacks</title>
+<link rel="icon" href="logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="connect.css">
+<link rel="stylesheet" href="strip-flat.css">
+</head>
+<body class="connect" data-step="start">
+<header class="top"><a class="who-us" href="hub.html#empty"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#141412" d="M11 5.5h42a3 3 0 0 1 3 3v35a3 3 0 0 1-3 3h-42a3 3 0 0 1-3-3v-35a3 3 0 0 1 3-3zM4 49.5h56a3 3 0 0 1 3 3v2.5a3 3 0 0 1-3 3h-56a3 3 0 0 1-3-3v-2.5a3 3 0 0 1 3-3z"/><path fill="#FFE600" d="M20.2 12h5.4v15.5h-5.4zM38.4 15.3h5.4v12.2h-5.4zM27.2 32h9.6v4a4.8 4.8 0 0 1-9.6 0z"/></svg><span><b id="event">Causeway Hacks</b><small>Open Late, team hub</small></span></a></header>
+<div class="stage" id="stage"><picture><source media="(max-width: 760px)" srcset="art/connect-tall-start.webp"><img class="start" src="art/connect-wide-start.webp" alt="A white power strip. The first outlet has the name Grace on its edge and nothing in it. A sky blue plug with a flag that says Grace lies in front of it."></picture><canvas aria-hidden="true"></canvas></div>
+<main>
+  <h1 id="title" tabindex="-1">Hi Grace. Connect your agent.</h1>
+  <div class="hole" aria-hidden="true"></div>
+  <div class="words" id="words">
+    <section class="step start-step">
+      <div class="line"><code class="code" id="line">Set me up on our hub. I am grace. Clone github.com/ada-example/causeway-hacks-hub into ~/causeway-hacks/hub and follow its docs/agent-prompt.md.</code><button type="button" class="press" id="copy">Copy the line</button></div>
+      <p>Paste it into Claude Code, Cursor, Codex, or any agent that runs commands.</p>
+    </section>
+    <section class="step waiting-step" aria-live="polite">
+      <p class="big">Waiting for your agent.</p>
+      <p id="paste">Paste it into Claude Code, Cursor, Codex, or any agent that runs commands.</p>
+      <ul><li>Clones the hub</li><li>Checks your computer</li><li>Posts that it is here</li></ul>
+      <button type="button" class="plain" id="again">Copy the line again</button>
+    </section>
+    <section class="step done-step" aria-live="polite">
+      <p class="big">Ada can see it too.</p>
+      <div class="slip"><span>8:19 PM</span><p><b>Grace’s agent</b>Connected, on Claude Code.</p></div>
+      <a class="press dark" id="open" href="hub.html#connecting">Open the hub</a>
+      <button type="button" class="plain" id="more" hidden>Copy the message for your team</button>
+    </section>
+  </div>
+  <div class="fine">
+    <p class="trouble">Didn’t work? Accept the GitHub invite first, then paste the line again.</p>
+    <p>Sample. Pressing Copy plays what happens next.<button type="button" class="plain" id="sound">Sound: on</button></p>
+  </div>
+</main>
+<script>
+// the right name and picture from the first moment, before the scene has loaded
+(() => { const h = location.hash, s = document.getElementById('stage'); if (/casing=(?!as-it-comes)/.test(h)) s.classList.add('later'); else if (/^#ada\b/.test(h)) { document.getElementById('title').textContent = 'Hi Ada. Connect your agent.'; s.querySelector('source').srcset = 'art/connect-tall-ada-start.webp'; const i = s.querySelector('img'); i.src = 'art/connect-wide-ada-start.webp'; i.alt = i.alt.replace(/Grace/g, 'Ada').replace('sky blue', 'pink'); } })();
+</script>
+<script type="module" src="connect.js"></script>
+</body>
+</html>
