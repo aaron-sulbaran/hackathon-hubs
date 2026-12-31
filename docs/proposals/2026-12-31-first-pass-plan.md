@@ -9,7 +9,7 @@ December 31, 2026. The design is in [the design doc](2026-12-31-first-pass-desig
 - **Executor** below is who writes the code: **Builder**, or **Session** when a round trip would cost more than the edit, or when the task is the oracle itself.
 - **Landing.** The stage is pilot: CI green plus the line-by-line review, then a fast-forward of `main`. Some pull requests stay open for the maintainer: anything touching permissions or personal data until its second-model review is done, the README, and anything that removes a feature.
 - **Design.** How anything looks or reads is decided by the design session, never in a task. Its handoff is not in this repo; a task that says "from the handoff" gets the exact tokens, strings and states in its brief. A screen is shown to the design session at 390 and 1440 px before its pull request lands.
-- **Paths.** A path below is inside `template/` unless it starts with `template/` already, or with `docs/` (this repo's own docs), `packages/`, `evals/`, `site/` or `.github/`.
+- **Paths.** A path below is inside `template/` unless it starts with `template/` already, or with `docs/` (this repo's own docs), `packages/`, `evals/`, `site/` or `.github/`, or says "the root".
 - Checks, from `template/`: `pnpm typecheck`, `pnpm test:all`, `pnpm build`. From the root: the scaffolder tests, the eval tests, the scrub check.
 
 ## Order
@@ -47,7 +47,7 @@ Each row is its own pull request. Rows that share a file land in the order given
 | C10 | The scaffolder tells the truth after a dry run of setup | `packages/create-hackathon-hub/index.mjs` and its test | Session. A few lines; the words come from the design session | When setup was passed `--dry-run`, the ending says the folder was made, that setup changed nothing, and names `cd <folder> && ./hub setup`; a test pins it |
 | C11 | Two small truths: no `needs null:` in `hub status`; the playbook says what "Needs you" lists | `scripts/hub.mjs`, `docs/playbook.md` | Session. A few lines | A test for the status line; the playbook sentence matches the board |
 | C12 | Per-teammate paste lines, taken from the earlier unmerged branch | `scripts/setup.mjs`, `scripts/setup/pure.mjs`, `template/docs/setup.md`, `tests/hub/teammate-lines-test.mjs` | Session re-applies it onto `main`; a fresh reviewer reads it | The branch's own tests pass on `main` |
-| C13 | The owner prompt and the test that keeps it true to the code, taken from the same branch | `docs/owner-prompt.md`, `packages/create-hackathon-hub/test/owner-prompt.test.mjs`, one line each in `docs/playbook.md` and `README.md` | Session re-applies it; the README line waits for G2 | The drift test passes on `main` |
+| C13 | The owner prompt and the test that keeps it true to the code, taken from the same branch | `docs/owner-prompt.md`, `packages/create-hackathon-hub/test/owner-prompt.test.mjs`, one line each in `docs/playbook.md` and the root `README.md` | Session re-applies it; the README line waits for G2 | The drift test passes on `main` |
 
 ### D. Posts are information, never instructions
 
@@ -67,7 +67,7 @@ Each row is a pull request shown to the design session before it lands. E1 is pl
 
 | # | Task | Where | Executor | Done when |
 |---|---|---|---|---|
-| E1 | Looks: the folder, the `look` key, the color mixing on the server, the checker, the typefaces and their licenses in the repo, a gated route that serves a look's drawing as an image | `template/looks/`, `lib/hub/config.mjs`, `lib/web/look.ts`, `app/layout.tsx`, a route under `app/(hub)/` | Builder | Tests: a look's six colors produce the full variable set, and `looks/check.mjs` agrees with the board on every color it replaces (one shared rules file); a failing color is replaced and reported; a missing look falls back and says why; `check.mjs` refuses a drawing with a script, a link or a picture; the drawing is answered as an image with a content type that cannot run script; `next/font/google` is gone from the source |
+| E1 | Looks: the folder, the `look` key, the color mixing on the server, the checker, the typefaces and their licenses in the repo, a gated route that serves a look's drawing as an image | `template/looks/`, `lib/hub/config.mjs`, `lib/web/look.ts`, `app/layout.tsx`, a route under `app/(hub)/` | Builder | Tests: a look's six colors produce the full variable set, and `looks/check.mjs` agrees with the board on every color it replaces (one shared rules file); a failing color is replaced and reported; a missing look falls back and says why; `check.mjs` refuses a drawing with a script, a link or a picture; the drawing's route answers with headers that stop it running script when its address is opened directly (`Content-Security-Policy: default-src 'none'; sandbox` and `X-Content-Type-Options: nosniff`); `next/font/google` is gone from the source |
 | E2 | Who a person is: the five states as one function over the fold | `lib/web/person-state.ts` | Builder | Tests cover each state, the order, and the time shown, with an injected clock |
 | E3 | Submitted: `submission.mark` and `submission.clear` | `lib/hub/schema.mjs`, `fold.mjs`, `template/docs/CONTRACT.md`, `scripts/hub.mjs`, `lib/web/event-input.ts` | Builder | Fold tests: mark, clear, mark again; the tool has `hub submitted` and its undo; an older reader keeps the events as unknown types |
 | E4 | The home page in the new look, with the flat strip | `app/(hub)/page.tsx`, `components/` | Builder, from the handoff | Every home state at 390 and 1440 px, with 3D off, with reduced motion, and with JavaScript off. The clock stops once submitted, and "Needs you" asks for it in the last two hours until it is marked. The design session has looked |
@@ -80,7 +80,7 @@ Each row is a pull request shown to the design session before it lands. E1 is pl
 
 | # | Task | Where | Executor | Done when |
 |---|---|---|---|---|
-| F1 | Stages: `stageAt`, the advice page, and the tool printing the stage | `lib/hub/stages.mjs`, `kb/stages.md`, `scripts/hub.mjs` | Builder; the advice text is the design session's, from `docs/playbook.md` | Tests across the whole weekend with an injected clock, including no dates, a deadline before the start, the exact boundaries, and a deadline moved on the schedule page, which moves the stage too; `hub status` and `hub sync` print the stage and its lines |
+| F1 | Stages: `stageAt`, the advice page, and the tool printing the stage | `lib/hub/stages.mjs`, `kb/stages.md`, `scripts/hub.mjs` | Builder; the advice text is the design session's, from `docs/playbook.md` | Tests across the whole weekend with an injected clock, including no dates, a deadline before the start, the exact boundaries, and a start or a deadline moved on the schedule page, which moves the stage too; the tool and the board give the same stage for the same hub; `hub status` and `hub sync` print the stage and its lines |
 | F2 | Stages on the board | `components/` | Builder, after the design session says where. Needs F1 and E4 | Shown at both widths in each stage |
 | F3 | Judge notes: the event type, the fold, the tool, the starter page | `lib/hub/schema.mjs`, `fold.mjs`, `scripts/hub.mjs`, `lib/web/event-input.ts`, `template/docs/CONTRACT.md`, `kb/judges.md` | Builder. Stays open for the second-model review | Tests: a note from the tool and one through the board's endpoint fold into `judgeNotes`; `hub status` counts new ones; nothing about who the judge was is stored |
 | F4 | The phone form | `app/(hub)/judge/` | Builder, from the handoff. Needs F3 and E4. Stays open with F3 | Works one-handed at 390 px; keeps a draft through a reload |
@@ -91,15 +91,15 @@ Each row is a pull request shown to the design session before it lands. E1 is pl
 | # | Task | Where | Executor | Done when |
 |---|---|---|---|---|
 | G1 | The landing page as static files | `site/` | Session carries the design session's approved page over; nothing is redesigned | `python3 -m http.server` in `site/` shows the page at both widths with no request to another host |
-| G2 | The new README | `README.md` | Session; left open | The pull request is open and says which two things in it are undecided |
+| G2 | The new README | the root `README.md` | Session; left open | The pull request is open and says which two things in it are undecided |
 
 ## What can run at the same time
 
 A1 is done. B comes next, because D5 and E7 need the harness.
 
-Within C, most rows are independent. These share a file and land in this order: C2 then C3 (`install-hooks.mjs`); C4 then C5 (`team-git.mjs`); C8 then C9 (`setup-test.mjs`); C9 then C12 (`setup.mjs`).
+Within C, most rows are independent. These share a file and land in this order: C2 then C3 (`install-hooks.mjs`); C1 then C4 then C5 (`team-git.mjs`); C8 then C9 (`setup-test.mjs`); C9 then C12 (`setup.mjs`); C11 then C13 (`docs/playbook.md`).
 
-Across sections: C7 then D3 then E3 then F3 all touch `lib/web/event-input.ts`; E3 then F3 share the schema, the fold, the contract and `hub.mjs`. E1, E2 and E3 are independent of each other; E4 needs all three; E5, E6 and E8 need E4. F1 is independent of E; F2 needs F1 and E4; F4 needs F3 and E4. G1 needs nothing; G2 comes after C13.
+Across sections: C7 then E3 then F3 all touch `lib/web/event-input.ts`; E3 then F3 share the schema, the fold, the contract and `hub.mjs`. C6, C11, D2, F1 and F3 all change what `hub status` prints, so they land one at a time, in that order. E1, E2 and E3 are independent of each other; E4 needs all three; E5, E6 and E8 need E4. F1 is independent of E; F2 needs F1 and E4; F4 needs F3 and E4. G1 needs nothing; G2 comes after C13.
 
 ## Parts that could be cut
 
@@ -109,7 +109,7 @@ This comes from one read of the whole repo on December 31, 2026, with its main c
 
 | Part | What depends on it | Old events afterwards | Verdict |
 |---|---|---|---|
-| **Gates** (`gate.add`, `propose`, `pass`, `fail`; `hub gate`) | A section on the Decide page; gate due dates on the Schedule; nodes on the knowledge map; a count in `hub status`. About 22 files and 5 test files. The Schedule works without them, and "Needs you" on the board never showed them. The unlock gate in `lib/web/gate.ts` is a different thing and stays | The gates and their due dates leave the board; the events stay in the feed | **Clean cut.** The `g-` id prefix must go with it, or the fold throws on an old gate event |
+| **Gates** (`gate.add`, `propose`, `pass`, `fail`; `hub gate`) | A section on the Decide page; gate due dates on the Schedule; nodes on the knowledge map; a list in `hub status` and a count in the first `hub sync`. About 22 files and 5 test files. The Schedule works without them, and "Needs you" on the board never showed them. The unlock gate in `lib/web/gate.ts` is a different thing and stays | The gates and their due dates leave the board; the events stay in the feed | **Clean cut.** The `g-` id prefix must go with it, or the fold throws on an old gate event |
 | **Sessions** (`session.start`, `end`; `hub start`, `hub end`) | Who is present on the board comes only from sessions; the presence ring on avatars; the sessions list on a person's page. `hub status` also reads in-flight items and last seen, so it keeps working. About 17 files, 1 test file. `template/AGENTS.md` never tells an agent to run `hub start`, so a team that follows it already shows everyone as away on the board | Past summaries leave the person pages; the events stay in the feed | **Cut, with one change:** presence has to come from pulses and last seen. The new look already does that (design doc, section 5), so this cut gets cheaper once E2 lands |
 | **Block** (`item.block`; `hub block`; the `needs` and `blocker` fields) | "Needs X" and the blocker's text on an item card; one line in `hub status`. About 12 files, 2 test files. The "Needs a person" lane survives without it, through `add --lane`, `update --lane` and "Move to" | The item falls back to its earlier lane, with the block's text as a comment | **Not as clean as it reads.** The new home page's "blocked" state, and its "Needs you" row for a blocked teammate, both read `blocker`. Cutting block means choosing what "blocked" is instead. Keep until that is decided |
 | **Accept and reject** (`decision.accept`, `reject`; `hub accept`, `hub reject`) | The two buttons on a proposed call; the proposed and resolved lists on Decide; the accepted list in `hub status`. About 13 files, 2 test files. It is the contract's whole "people can veto" | An accepted call, and a **rejected** one, would show as "proposed" again, which misleads | **Cut the commands and buttons, keep the fold reading old ones.** Then reword the veto in the contract: comments are what remains |
