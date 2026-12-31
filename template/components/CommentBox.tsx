@@ -77,16 +77,18 @@ export function ActionButton({
   label,
   onAct,
   tone = "secondary",
+  disabled,
 }: {
   label: string;
   onAct: () => Promise<boolean>;
   tone?: "primary" | "secondary";
+  disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
-      disabled={busy}
+      disabled={busy || disabled}
       onClick={async () => {
         setBusy(true);
         await onAct();

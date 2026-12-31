@@ -55,8 +55,8 @@ export function DecisionCard({ view, nowIso }: { view: DecisionView; nowIso: str
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {decision.status === "proposed" ? (
           <>
-            <ActionButton label="Accept" onAct={() => act({ type: "decision.accept", ref: decision.id, title: `Accepted: ${decision.title}`.slice(0, 140) })} />
-            <ActionButton label="Reject" onAct={() => act({ type: "decision.reject", ref: decision.id, title: `Rejected: ${decision.title}`.slice(0, 140) })} />
+            <ActionButton label="Accept" disabled={state.status === "sending"} onAct={() => act({ type: "decision.accept", ref: decision.id, title: `Accepted: ${decision.title}`.slice(0, 140) })} />
+            <ActionButton label="Reject" disabled={state.status === "sending"} onAct={() => act({ type: "decision.reject", ref: decision.id, title: `Rejected: ${decision.title}`.slice(0, 140) })} />
           </>
         ) : (
           <p className="text-[14px] font-semibold text-ink">
@@ -122,8 +122,8 @@ export function GateCard({ view, nowIso }: { view: GateView; nowIso: string }) {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {gate.status === "open" || gate.status === "proposed" ? (
           <>
-            <ActionButton label="Pass" tone={gate.status === "proposed" ? "primary" : "secondary"} onAct={() => act({ type: "gate.pass", ref: gate.id, title: `Passed: ${gate.title}`.slice(0, 140) })} />
-            <ActionButton label="Fail" onAct={() => act({ type: "gate.fail", ref: gate.id, title: `Failed: ${gate.title}`.slice(0, 140) })} />
+            <ActionButton label="Pass" tone={gate.status === "proposed" ? "primary" : "secondary"} disabled={state.status === "sending"} onAct={() => act({ type: "gate.pass", ref: gate.id, title: `Passed: ${gate.title}`.slice(0, 140) })} />
+            <ActionButton label="Fail" disabled={state.status === "sending"} onAct={() => act({ type: "gate.fail", ref: gate.id, title: `Failed: ${gate.title}`.slice(0, 140) })} />
           </>
         ) : null}
         <ActReceipt state={state} />
@@ -214,7 +214,7 @@ export function SettleForm({ questionId, questionTitle, suggestion }: { question
         <button type="button" onClick={() => setOpen(false)} className="ml-auto rounded-control px-3 py-1.5 text-[15px] font-semibold text-ink-2 hover:bg-hover">
           Cancel
         </button>
-        <button type="submit" disabled={!answer.trim()} className="rounded-control bg-primary px-4 py-1.5 text-[15px] font-semibold text-on-primary disabled:opacity-40">
+        <button type="submit" disabled={!answer.trim() || state.status === "sending"} className="rounded-control bg-primary px-4 py-1.5 text-[15px] font-semibold text-on-primary disabled:opacity-40">
           Settle
         </button>
       </div>
@@ -272,7 +272,7 @@ export function AskQuestion() {
       </div>
       <div className="flex items-center gap-2">
         <ActReceipt state={state} />
-        <button type="submit" disabled={!title.trim()} className="rounded-control bg-primary px-4 py-2 text-[15px] font-semibold text-on-primary disabled:opacity-40">
+        <button type="submit" disabled={!title.trim() || state.status === "sending"} className="rounded-control bg-primary px-4 py-2 text-[15px] font-semibold text-on-primary disabled:opacity-40">
           Ask
         </button>
       </div>

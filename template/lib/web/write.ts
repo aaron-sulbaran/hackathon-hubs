@@ -55,6 +55,27 @@ export async function writeToGitHub(event: HubEvent, fetcher: Fetcher = fetch, w
     }).catch(() => null);
     status = response?.status ?? 0;
     if (response?.ok) return { data: relative, error: null };
+    if (response?.status === 422 && attempt > 0) {
+      // An earlier attempt may have stored the file while its reply was lost,
+      // so this 422 can mean the save worked. Reading the path back tells.
+      try {
+        const readBack = await fetcher(`https://api.github.com/repos/${repo}/contents/${relative}?ref=main`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github.raw+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+          },
+          cache: "no-store",
+        });
+        if (readBack.ok) {
+          const stored = JSON.parse(await readBack.text()) as { id?: unknown };
+          if (stored.id === event.id) return { data: relative, error: null };
+        }
+      } catch {
+        // The 422 below is the answer either way.
+      }
+      return { data: null, error: explainGitHub(422, "HUB_WRITE_TOKEN") };
+    }
     if (response && !RETRY_STATUSES.has(response.status)) break;
   }
   return { data: null, error: status ? explainGitHub(status, "HUB_WRITE_TOKEN") : "Could not reach GitHub." };

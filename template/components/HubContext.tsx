@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useState, useTransition, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, useTransition, type ReactNode } from "react";
+import { actOnce, newSaveGuard, type ActState, type SaveGuard } from "@/lib/web/act";
 import type { WebEventInput } from "@/lib/web/event-input";
 import { postEvent } from "@/lib/web/post-event";
 import type { TeamPerson } from "@/lib/web/types";
@@ -34,7 +35,7 @@ export function useHub(): HubContextValue {
   return value;
 }
 
-export type ActState = { status: "idle" } | { status: "sending" } | { status: "sent" } | { status: "error"; message: string };
+export type { ActState } from "@/lib/web/act";
 
 /** Post an event as the current person, then re-render the page with it. Asks who you are first if nobody is chosen. */
 export function useAct() {
@@ -42,29 +43,25 @@ export function useAct() {
   const router = useRouter();
   const [state, setState] = useState<ActState>({ status: "idle" });
   const [, startTransition] = useTransition();
+  const guardRef = useRef<SaveGuard | null>(null);
+  if (guardRef.current === null) guardRef.current = newSaveGuard();
+  const guard = guardRef.current;
 
   const act = useCallback(
-    async (input: Omit<WebEventInput, "by">): Promise<boolean> => {
-      if (writesOff) {
-        setState({ status: "error", message: writesOff });
-        return false;
-      }
-      if (!who) {
-        setPickerOpen(true);
-        setState({ status: "error", message: "Pick who you are first, then try again." });
-        return false;
-      }
-      setState({ status: "sending" });
-      const result = await postEvent({ ...input, by: who });
-      if (result.error !== null) {
-        setState({ status: "error", message: result.error });
-        return false;
-      }
-      setState({ status: "sent" });
-      startTransition(() => router.refresh());
-      return true;
-    },
-    [who, router, setPickerOpen, writesOff],
+    async (input: Omit<WebEventInput, "by">): Promise<boolean> =>
+      actOnce(
+        guard,
+        {
+          who,
+          writesOff,
+          post: postEvent,
+          openPicker: () => setPickerOpen(true),
+          setState,
+          onSaved: () => startTransition(() => router.refresh()),
+        },
+        input,
+      ),
+    [who, router, setPickerOpen, writesOff, guard],
   );
 
   return { act, state, who };

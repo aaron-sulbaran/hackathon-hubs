@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useId, useState } from "react";
+import type { WebEventInput } from "@/lib/web/event-input";
 import { formatStamp } from "@/lib/web/format";
 import { LANE_LABEL } from "@/lib/web/lanes";
 import { firstName } from "@/lib/web/people";
@@ -12,7 +13,7 @@ import { Avatar } from "./Avatar";
 import { Chip } from "./Card";
 import { ActionButton, CommentBox } from "./CommentBox";
 import { FeedCard } from "./FeedCard";
-import { ActReceipt, useAct, useHub } from "./HubContext";
+import { ActReceipt, useAct, useHub, type ActState } from "./HubContext";
 import { Sheet } from "./Sheet";
 import { useNow } from "./useNow";
 
@@ -153,9 +154,9 @@ function ItemDetail({ view, nowIso }: { view: ItemView; nowIso: string }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {item.owner !== who && item.lane !== "done" && <ActionButton label="Claim it" tone="primary" onAct={() => act({ type: "item.claim", ref: item.id, title: `Claimed: ${item.title}` })} />}
-        {item.lane !== "done" && <ActionButton label="Mark done" onAct={() => act({ type: "item.done", ref: item.id, title: `Done: ${item.title}` })} />}
-        <MoveLane itemId={item.id} title={item.title} current={item.lane} />
+        {item.owner !== who && item.lane !== "done" && <ActionButton label="Claim it" tone="primary" disabled={state.status === "sending"} onAct={() => act({ type: "item.claim", ref: item.id, title: `Claimed: ${item.title}` })} />}
+        {item.lane !== "done" && <ActionButton label="Mark done" disabled={state.status === "sending"} onAct={() => act({ type: "item.done", ref: item.id, title: `Done: ${item.title}` })} />}
+        <MoveLane itemId={item.id} title={item.title} current={item.lane} act={act} state={state} />
         <ActReceipt state={state} />
       </div>
 
@@ -189,18 +190,28 @@ function ItemDetail({ view, nowIso }: { view: ItemView; nowIso: string }) {
   );
 }
 
-function MoveLane({ itemId, title, current }: { itemId: string; title: string; current: Lane }) {
-  const { act } = useAct();
+function MoveLane({ itemId, title, current, act, state }: { itemId: string; title: string; current: Lane; act: (input: Omit<WebEventInput, "by">) => Promise<boolean>; state: ActState }) {
   const fieldId = useId();
+  const [picked, setPicked] = useState<Lane | null>(null);
+  const [seenCurrent, setSeenCurrent] = useState(current);
+  if (current !== seenCurrent) {
+    setSeenCurrent(current);
+    setPicked(null);
+  }
+  const shown = picked ?? current;
   return (
     <label htmlFor={fieldId} className="inline-flex items-center gap-1.5 text-[14px] text-ink-2">
       Move to
       <select
         id={fieldId}
-        value={current}
-        onChange={(event) => {
+        value={shown}
+        disabled={state.status === "sending"}
+        onChange={async (event) => {
           const lane = event.target.value as Lane;
-          void act({ type: "item.update", ref: itemId, title: `Moved to ${LANE_LABEL[lane]}: ${title}`.slice(0, 140), data: { lane } });
+          if (lane === shown) return;
+          setPicked(lane);
+          const ok = await act({ type: "item.update", ref: itemId, title: `Moved to ${LANE_LABEL[lane]}: ${title}`.slice(0, 140), data: { lane } });
+          if (!ok) setPicked(null);
         }}
         className="rounded-control bg-button-2 px-2 py-1.5 text-[14px] font-semibold text-ink"
       >
@@ -241,7 +252,7 @@ function AddItem() {
       </div>
       <div className="flex items-center gap-2">
         <ActReceipt state={state} />
-        <button type="submit" disabled={!title.trim()} className="rounded-control bg-primary px-4 py-2 text-[15px] font-semibold text-on-primary disabled:opacity-40">
+        <button type="submit" disabled={!title.trim() || state.status === "sending"} className="rounded-control bg-primary px-4 py-2 text-[15px] font-semibold text-on-primary disabled:opacity-40">
           Add item
         </button>
       </div>
