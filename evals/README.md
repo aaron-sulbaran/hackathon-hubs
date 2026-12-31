@@ -53,20 +53,28 @@ When an agent commits but cannot push, or works on a side branch, the
 harness merges and pushes for it in a clone of its own: it fetches the
 agent's branches there, merges there, and pushes from there. It never
 runs git in a clone once an agent has written to it, and the agent's
-clone is left exactly as the agent left it. Uncommitted files under
-`events/` are found by reading the clone's folders against the commits
-fetched from it. The harness counts a merge only once those commits are
-really in origin, and it never rescues uncommitted files. Every agent
-has a global git config file of its own; the harness's own calls use
-one no agent is handed, so no agent can write git configuration that
-the harness or another agent reads.
+clone is left exactly as the agent left it. Before an agent's first
+run in its clone the harness does run git there: making the clone,
+`hub me` and the commit identity for a writer, bringing a reader's
+folder up to origin, and, for a reader that is handed the tool's
+output, the hub tool's `sync`, `status`, `feed` and `show` in that
+reader's clone. Uncommitted files under `events/` are found by reading
+the clone's folders against the commits fetched from it. The harness
+counts a merge only once those commits are really in origin, and it
+never rescues uncommitted files. Every agent's turns point git at a
+global config file of its own and the harness's own calls at another,
+but all of them are files in the run folder, and the receiving side of
+an agent's push runs with that agent's global file; origin's own
+config names origin's hooks folder for that reason.
 
 Each agent runs in its own process group, and the group is stopped when
-its turn ends. A process that left the group is not found that way;
-what stops it from posting in a later turn is origin itself: a hook
-refuses a push that does not carry the current turn's token, and any
-push that still lands is counted against the writer whose turn is
-recorded as touching it, never against a teammate. A reader may not
+its turn ends. A process that left the group is not found that way.
+Origin's hook refuses a push that does not carry the current turn's
+token. The token sits in a file inside the run folder, and origin is a
+folder on the same disk that an agent could write to directly, so a
+process that reads that file, or writes into origin on disk, is not
+stopped, and a push that lands counts against the turn it lands in.
+A reader may not
 change origin; if its turn does, its own check fails and the result
 says which files changed.
 
@@ -78,7 +86,13 @@ hub command the harness runs itself uses the tool from this repo's
 never changes what the earlier writer is judged on; it is a contract
 problem for the turn that did it. A rejected file in `events/` belongs
 to the writer whose turn pushed it; one that no writer's turn pushed
-fails the run without failing any writer. Changing a file outside
+fails the run without failing any writer. Only a regular file can be
+an event: a link or a submodule at an event file's path is rejected
+for the turn that added it. A valid event whose `by` is not the turn's
+writer is rejected for that turn too, and the result says whose name
+was used. What the judge reads in a clone stays inside the clone: a
+link in place of `events/` is itself the failure, and a worktree
+record counts only when it points inside the clone. Changing a file outside
 `events/` (say `team.json` or the hub tool itself) is a contract
 problem for the writer who changed it.
 
@@ -110,5 +124,6 @@ that file is gitignored, because real commands are machine specific.
 
 - A mock team and a mock event only; no real names or accounts.
 - No agent is handed a credential; agents get a clone, an identity, and the hub tool.
+- A wrapper around an agent that drops environment variables named like a token takes the turn's token away from the agent's own pushes. Origin then refuses them, the harness pushes the commits afterwards, and the result reads "the harness pushed its commits" for an agent that did push.
 - Origin is a bare repo on disk, so there is no network, no GitHub, and no deploy.
 - Results never hold a path from the machine: run and output folders, the home folder, and the temp folder are replaced before anything is written.

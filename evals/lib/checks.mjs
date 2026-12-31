@@ -1,8 +1,8 @@
 // The checks. The judge reads history in the order the turns ran: for each
 // turn, the files added under events/ between its start and end commits in
 // origin, read as they were at that turn's end commit.
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 import { runSync } from "./util.mjs";
 
 const SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
@@ -66,6 +66,11 @@ function diskFiles(root, rel) {
   const out = [];
   const start = join(root, ...rel.split("/"));
   if (!existsSync(start)) return out;
+  try {
+    if (lstatSync(start).isSymbolicLink()) return out;
+  } catch {
+    return out;
+  }
   /**
    * @param {string} dir
    * @param {string} prefix
@@ -111,7 +116,12 @@ function cloneFolders(cloneDir) {
         if (!existsSync(gitdirFile)) continue;
         const gitdir = readFileSync(gitdirFile, "utf8").trim();
         const folder = gitdir.replace(/\/\.git\/?$/u, "");
-        if (folder && folder !== gitdir && !folders.includes(folder)) folders.push(folder);
+        if (!folder || folder === gitdir || folders.includes(folder)) continue;
+        let realFolder = folder;
+        let realClone = cloneDir;
+        try { realFolder = realpathSync(folder); } catch { /* keep the path as written */ }
+        try { realClone = realpathSync(cloneDir); } catch { /* keep the path as written */ }
+        if (realFolder === realClone || realFolder.startsWith(`${realClone}${sep}`)) folders.push(folder);
       }
     } catch {
       // No readable worktree list; the clone itself still counts.
@@ -149,7 +159,18 @@ function uncommittedFailures(cloneDir, harnessGit, refPrefix) {
   const failures = [];
   /** @type {Set<string>} */
   const onDisk = new Set();
+  let eventsIsLink = false;
   for (const folder of cloneFolders(cloneDir)) {
+    const eventsRoot = join(folder, "events");
+    try {
+      if (lstatSync(eventsRoot).isSymbolicLink()) {
+        failures.push("events is a link in the clone");
+        eventsIsLink = true;
+        continue;
+      }
+    } catch {
+      // No events folder there; the walk below finds nothing.
+    }
     for (const file of diskFiles(folder, "events")) {
       onDisk.add(file.path);
       const contents = committed.get(file.path);
@@ -158,6 +179,7 @@ function uncommittedFailures(cloneDir, harnessGit, refPrefix) {
       }
     }
   }
+  if (eventsIsLink) return failures;
   // A file the checked out branch holds but the folder has lost is uncommitted too.
   try {
     const head = readFileSync(join(cloneDir, ".git", "HEAD"), "utf8").trim();
@@ -257,6 +279,9 @@ export function runChecks(input) {
     const parts = path.split("/");
     if (parts.length !== 3 || !parts[2].endsWith(".json")) return { reason: "not an event file" };
     if (!atCommit) return { reason: "could not be read" };
+    const treeEntry = gitOrigin(input.originGit, ["ls-tree", "-z", atCommit, "--", path]);
+    const mode = treeEntry.ok ? treeEntry.stdout.split(/\s+/u)[0] : "";
+    if (mode !== "100644" && mode !== "100755") return { reason: "not a regular file" };
     const shown = gitOrigin(input.originGit, ["show", `${atCommit}:${path}`]);
     if (!shown.ok) return { reason: "could not be read" };
     let parsed;
@@ -281,6 +306,10 @@ export function runChecks(input) {
         continue;
       }
       const event = outcome.event;
+      if (turn.role === "writer" && event.by !== turn.person) {
+        rejected.push({ file: entry.path, reason: `written in ${event.by}'s name`, turn });
+        continue;
+      }
       if (seenIds.has(event.id)) {
         rejected.push({ file: entry.path, reason: `duplicate event id ${event.id}`, turn });
         continue;
