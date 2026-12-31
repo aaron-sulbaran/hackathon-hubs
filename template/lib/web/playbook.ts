@@ -1,6 +1,6 @@
 // kb/playbook.md holds the schedule in two sections, `## Deadlines` and
 // `## Calendar`, one line per entry (docs/CONTRACT.md):
-//   - 2027-01-17T09:00-05:00 | Submissions due | kind: deadline
+//   - 2027-01-17T09:00-05:00 | Submissions close | kind: deadline
 // Extra `key: value` fields after the title are kept. A calendar line may give
 // `until: <ISO>`; without one it runs an hour or until the next entry starts,
 // whichever comes first. Deadlines are moments, not stretches.

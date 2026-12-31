@@ -220,7 +220,7 @@ test('a clone whose hub commits conflict with origin: sync says NOT synced and f
 
 test('status shows the submission deadline from hub.config.json when the playbook has none', async () => {
   const status = await hub(cloneA, 'ada', ['status']);
-  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions due \(in /);
+  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions close \(in /);
 });
 
 test('status names who an item waits on only when a block said so', async () => {
@@ -254,6 +254,8 @@ test('a hub folder inside another repo never commits or pushes there', async () 
   assert.equal(noted.code, 2);
   assert.match(noted.stderr, /is not the top of its own git repo/);
   assert.equal(sh(['rev-parse', 'HEAD'], outer), head);
+  // Refused before anything is written: no event file is left in somebody else's repo.
+  assert.equal(sh(['status', '--porcelain'], outer), '');
 });
 
 test('human-only commands refuse without --human and write via human with it', async () => {

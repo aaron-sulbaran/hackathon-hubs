@@ -54,12 +54,16 @@ describe("askKind and stripAskPrefix", () => {
     expect(askKind("Mentor question: Why?")).toBe("mentor");
     expect(askKind("Organizer question: May we?")).toBe("organizer");
     expect(askKind("organizer Question:May we?")).toBe("organizer");
+    // The hub's rules and the starter page promise three beginnings; a sponsor's is one of them.
+    expect(askKind("Sponsor question: Is the API free this weekend?")).toBe("sponsor");
+    expect(askKind("sponsor question:Is it?")).toBe("sponsor");
     expect(askKind("Which mentor question matters most?")).toBeNull();
   });
 
   it("strips only the prefix", () => {
     expect(stripAskPrefix("Mentor question: Why? Mentor question: again")).toBe("Why? Mentor question: again");
     expect(stripAskPrefix("Organizer question:   May we?")).toBe("May we?");
+    expect(stripAskPrefix("Sponsor question: Is the API free?")).toBe("Is the API free?");
     expect(stripAskPrefix("An ordinary title")).toBe("An ordinary title");
   });
 });
@@ -98,6 +102,9 @@ describe("orderMentorQuestions", () => {
 
   it("follows the page, then appends unlisted mentor and organizer questions in asked order", () => {
     expect(ids(orderMentorQuestions(board, ["q-cccc", "q-aaaa", "q-bbbb"]))).toEqual(["q-cccc", "q-aaaa", "q-bbbb", "q-dddd", "q-eeee"]);
+    // A sponsor question the page does not list belongs to the list as well.
+    const withSponsor = [...board, question("q-ffff", "Sponsor question: Is the API free?", "2027-01-14T07:00:00Z")];
+    expect(ids(orderMentorQuestions(withSponsor, ["q-cccc", "q-aaaa", "q-bbbb"]))).toEqual(["q-cccc", "q-aaaa", "q-bbbb", "q-dddd", "q-eeee", "q-ffff"]);
   });
 
   it("falls back to the prefix match in asked order when there is no page", () => {

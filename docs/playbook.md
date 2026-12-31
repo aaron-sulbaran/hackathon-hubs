@@ -88,6 +88,8 @@ At one event the onsite packet, venue map, and prize tracks all arrived late thr
 
 ### 6. Write the first knowledge pages
 
+Paste the prompt from `docs/event-intake-prompt.md` into your agent. It reads the event's site and what is in `sources/`, shows you the deadline and the rules it found, asks up to five questions and fills in the pages. Run it again whenever the organizers change something. By hand:
+
 The hub comes with starter pages in `kb/`, mostly empty headings. Ask your agent to fill these four from `sources/` before you sleep:
 
 - `kb/rules.md`: what you may and may not do. Repo rules ("a new public repo, created during the event"), team size, what counts as prior work, what the submission must include.
@@ -98,7 +100,7 @@ The hub comes with starter pages in `kb/`, mostly empty headings. Ask your agent
 ```markdown
 ## Deadlines
 
-- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline
+- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline
 
 ## Calendar
 

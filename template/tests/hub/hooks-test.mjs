@@ -181,6 +181,68 @@ test('in a template checkout inside another repo, the hooks run no git at all an
   }
   assert.deepEqual(originBranches(remote), ['main']);
   assert.equal(existsSync(join(hubDir, '.hub-state.json')), false, 'no state written either');
+
+  // The tool itself, run by hand in such a folder, leaves the enclosing repo alone as well: origin has a
+  // commit this checkout lacks, and this checkout has one origin lacks, so a pull or a push would show.
+  const elsewhere = join(root, 'outer-elsewhere');
+  ok(['clone', '-q', remote, elsewhere], root);
+  writeFileSync(join(elsewhere, 'theirs.txt'), 'pushed by somebody else\n');
+  ok(['add', 'theirs.txt'], elsewhere);
+  ok(['commit', '-q', '-m', 'theirs'], elsewhere, WIP_IDENT);
+  ok(['push', '-q', 'origin', 'HEAD:main'], elsewhere);
+  ok(['checkout', '-q', 'main'], clone);
+  writeFileSync(join(clone, 'mine.txt'), 'not pushed yet\n');
+  ok(['add', 'mine.txt'], clone);
+  ok(['commit', '-q', '-m', 'mine'], clone, WIP_IDENT);
+  const originBefore = ok(['rev-parse', 'main'], remote);
+  const headBefore = ok(['rev-parse', 'HEAD'], clone);
+  const cli = join(hubDir, 'scripts', 'hub.mjs');
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: hubDir, encoding: 'utf8', env });
+  const said = (ran) => `${ran.stdout}${ran.stderr}`;
+  const NOT_OWN = /is not the top of its own git repo, so the hub will not pull, commit or push from it/;
+  // What the checkout knows of origin (a fetch would move it), its own config, and its files.
+  const knownOrigin = () => ok(['rev-parse', 'refs/remotes/origin/main'], clone);
+  const localConfig = () => ok(['config', '--local', '--list'], clone);
+  const untracked = () => ok(['status', '--porcelain', '--untracked-files=all'], clone);
+  const before = { known: knownOrigin(), config: localConfig(), files: untracked() };
+
+  const synced = run('sync');
+  assert.equal(synced.status, 2, said(synced));
+  assert.match(said(synced), NOT_OWN);
+  // A post is refused before its file is written.
+  const noted = run('note', 'typed in a template checkout');
+  assert.notEqual(noted.status, 0, said(noted));
+  assert.match(said(noted), NOT_OWN);
+  assert.equal(untracked(), before.files, 'a refused post left a file behind');
+  // The commands that refresh the hub first (claim is one) must not fetch either. --no-commit only writes a file.
+  const added = run('add', 'Something to claim', '--why', 'for the test', '--no-commit');
+  assert.equal(added.status, 0, said(added));
+  const id = added.stdout.split(/\s/)[0];
+  const withItem = untracked();
+  const claimed = run('claim', id);
+  assert.notEqual(claimed.status, 0, said(claimed));
+  assert.match(said(claimed), NOT_OWN);
+  assert.equal(untracked(), withItem, 'a refused claim left a file behind');
+  // A pulse by hand would take the enclosing repo for the project clone and fetch it.
+  const pulsed = run('pulse');
+  assert.notEqual(pulsed.status, 0, said(pulsed));
+  assert.match(said(pulsed), NOT_OWN);
+  // Doctor reports, and touches neither that repo's config nor its origin.
+  const doctor = run('doctor');
+  assert.match(said(doctor), /sits inside another git repo/);
+  assert.doesNotMatch(said(doctor), /remote reachable|push permission/);
+  // The commands that look for a project clone must not take the enclosing repo for one.
+  for (const command of ['credit', 'pre-push']) {
+    const ran = run(command);
+    assert.doesNotMatch(said(ran), /hub failed/, `${command}: ${said(ran)}`);
+  }
+
+  assert.equal(ok(['rev-parse', 'main'], remote), originBefore, 'the tool pushed the enclosing repo');
+  assert.equal(ok(['rev-parse', 'HEAD'], clone), headBefore, 'the tool pulled into the enclosing repo');
+  assert.equal(knownOrigin(), before.known, 'the tool fetched in the enclosing repo');
+  assert.equal(localConfig(), before.config, "the tool changed the enclosing repo's git config");
+  assert.equal(existsSync(join(hubDir, '.hub-state.json')), false, 'the tool wrote its state file');
+  assert.equal(existsSync(join(clone, 'theirs.txt')), false, 'the tool pulled into the enclosing repo');
 });
 
 test('in a real hub the hooks sync and push the hub\'s own waiting commit, never a local branch', () => {

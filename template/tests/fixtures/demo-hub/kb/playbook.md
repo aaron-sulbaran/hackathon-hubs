@@ -16,7 +16,7 @@ The Sample Hackathon schedule. The board reads the two sections below.
 
 - 2027-01-16T12:00-05:00 | Idea locked and repo created | kind: checkpoint
 - 2027-01-17T07:00-05:00 | Backup demo video recorded | kind: checkpoint
-- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline
+- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline
 - 2027-01-17T10:30-05:00 | At our table, ready to demo | kind: deadline
 
 ## Calendar

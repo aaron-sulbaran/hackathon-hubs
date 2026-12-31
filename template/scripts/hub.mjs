@@ -4,7 +4,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeEvent, validateEvent, eventRelPath, newRefId, clip, oneLine, refKind, LANES, TITLE_MAX, HUMAN_ONLY_TYPES, STEERING_CLASS } from '../lib/hub/schema.mjs';
 import { loadBoard, loadTeam } from '../lib/hub/load.mjs';
@@ -118,6 +118,8 @@ export function updateState(mutate) {
 }
 
 class UsageError extends Error {}
+/** The hub folder is not its own git repo: nothing was written or sent. Exit code 2, like any post that did not reach the team. */
+class NotOwnRepoError extends Error {}
 
 /**
  * Parse argv into positionals and flags. Repeated flags become arrays.
@@ -286,7 +288,11 @@ function projectClone(args = {}) {
     return null;
   }
   try {
-    if (realpathSync(top.out) === realpathSync(HUB_ROOT)) return null;
+    const repoTop = realpathSync(top.out);
+    const hubRoot = realpathSync(HUB_ROOT);
+    // The hub itself is not a project clone, and neither is a repo that holds the hub's folder
+    // (the template inside its source repo): that one is not the tool's to fetch or configure.
+    if (repoTop === hubRoot || hubRoot.startsWith(repoTop + sep)) return null;
   } catch {
     return null;
   }
@@ -510,9 +516,12 @@ export function pushWithRetry(options = {}) {
   return { pushed: false, error: lastError || 'push failed', note: null };
 }
 
+const NOT_OWN_REPO = `${HUB_ROOT} is not the top of its own git repo, so the hub will not pull, commit or push from it. A team hub is its own repo: create one with the scaffolder, or run git init here.`;
+
 /** Bring the hub up to date before writing, quietly. Offline is fine. */
 function freshen() {
-  if (!hasRemote()) return;
+  // A hub folder inside another repo must never fetch or pull there either: that is somebody else's checkout.
+  if (!isOwnRepo() || !hasRemote()) return;
   withRepoLock(freshenUnlocked);
 }
 
@@ -527,7 +536,7 @@ function freshenUnlocked() {
 /** @param {string} by */
 function commitPaths(paths, message, by) {
   // A hub folder inside another repo (the template in its source repo, say) must never commit there.
-  if (!isOwnRepo()) return { ok: false, error: `${HUB_ROOT} is not the top of its own git repo, so the hub will not commit or push from it. A team hub is its own repo: create one with the scaffolder, or run git init here.` };
+  if (!isOwnRepo()) return { ok: false, error: NOT_OWN_REPO };
   const added = git(['add', '--', ...paths]);
   if (!added.ok) return { ok: false, error: added.err };
   const identityArgs = [];
@@ -610,7 +619,7 @@ const SUBMIT_TITLE = /\bsubmi(t|ssion)/i;
 export function withSubmitBy(deadlines, root = HUB_ROOT) {
   const submitBy = configOrDefault(root).event.submitBy;
   if (!submitBy || Number.isNaN(Date.parse(submitBy)) || deadlines.some((d) => SUBMIT_TITLE.test(d.title))) return deadlines;
-  return [...deadlines, { at: submitBy, title: 'Submissions due', kind: 'deadline' }].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return [...deadlines, { at: submitBy, title: 'Submissions close', kind: 'deadline' }].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 // ---------- event descriptions ----------
@@ -720,6 +729,7 @@ function refuseUnlessHuman(type, flags) {
 function postEvent(spec) {
   const me = requireMe();
   refuseUnlessHuman(spec.type, spec.flags);
+  if (!spec.flags['no-commit'] && !isOwnRepo()) throw new NotOwnRepoError(NOT_OWN_REPO);
   const envVia = process.env.HUB_VIA;
   const via = spec.flags.human ? 'human' : envVia === 'web' || envVia === 'human' ? envVia : 'agent';
   const made = makeEvent({
@@ -889,6 +899,8 @@ export function syncReport(options = {}) {
   let posts = false;
   /** @type {string[]} */
   const failures = [];
+  // Before any git or state: a folder inside another repo has nothing to sync, and that repo is not the hub's to read or move.
+  if (!isOwnRepo()) return { text: `Hub NOT synced: ${NOT_OWN_REPO}`, ok: false, posts: false };
   const branch = currentBranch();
 
   withRepoLock(() => syncWithOrigin(branch, warnings, lines, failures));
@@ -1016,6 +1028,10 @@ export function syncReport(options = {}) {
  * @param {string} branch @param {string[]} warnings @param {string[]} lines @param {string[]} failures
  */
 function syncWithOrigin(branch, warnings, lines, failures) {
+  if (!isOwnRepo()) {
+    failures.push(NOT_OWN_REPO);
+    return;
+  }
   if (!hasRemote()) {
     warnings.push('No remote "origin" yet; the hub is local only. Nothing is shared until origin is added.');
     return;
@@ -1110,6 +1126,7 @@ COMMANDS.pulse = {
 /** @param {any} args */
 function runPulse(args) {
   const auto = Boolean(args.auto);
+  if (!auto && !isOwnRepo()) throw new NotOwnRepoError(NOT_OWN_REPO);
   const now = Date.now();
   const people = teamPeople();
   let me;
@@ -1903,14 +1920,16 @@ export function runDoctor(args = {}) {
   const ids = teamIds();
   const people = teamPeople();
   const person = people.find((entry) => entry.id === me);
-  if (person && person.commitEmail) {
+  // In a folder inside another repo, doctor only reports: that repo's git config and origin are not the hub's.
+  const ownRepo = isOwnRepo();
+  if (ownRepo && person && person.commitEmail) {
     const hubCheck = checkIdentity(HUB_ROOT, me, people);
     checks.push({ name: 'git identity (hub)', ok: hubCheck.ok, detail: `${hubCheck.line}; hub commits are authored as ${person.name} with the commitEmail team.json has for ${person.id}`, fix: 'git config --local user.email <your GitHub no-reply address from team.json>' });
   } else {
     // Not a failure when unset: commitPaths signs hub commits with the hub identity instead.
     checks.push({ name: 'git identity', ok: true, detail: userName.ok && userEmail.ok ? `${userName.out}, with an email set` : `not set; hub commits are signed as ${me ?? '<your id>'}@hub.invalid, which is fine` });
   }
-  const project = projectClone(args);
+  const project = ownRepo ? projectClone(args) : null;
   if (project) {
     const projectCheck = checkIdentity(project, me, people);
     checks.push({ name: `git identity (${basename(project)})`, ok: projectCheck.ok, detail: projectCheck.line, fix: identityFix(projectCheck, person) });
@@ -1918,7 +1937,7 @@ export function runDoctor(args = {}) {
   checks.push({ name: 'hub identity', ok: Boolean(me && (!ids.length || ids.includes(me))), detail: me ? `${me} (agent ${agent})` : 'not set', fix: `${HUB} me <id>   (ids: ${ids.join(', ')})` });
   const remote = git(['remote', 'get-url', 'origin']);
   checks.push({ name: 'remote', ok: remote.ok, detail: remote.ok ? redactUrl(remote.out) : 'no origin', fix: 'git remote add origin <HUB_REPO_URL>' });
-  if (remote.ok) {
+  if (ownRepo && remote.ok) {
     const reach = git(['ls-remote', '-q', '--heads', 'origin'], { timeoutMs: 20000 });
     checks.push({ name: 'remote reachable', ok: reach.ok, detail: reach.ok ? 'yes' : clip(reach.err.split('\n').pop() ?? '', 140), fix: 'Git cannot log in to GitHub, or you have not accepted the invite. 1) Accept the invite at github.com/notifications. 2) On your own computer: gh auth login. On a cloud agent such as Devin: save a GitHub token as the secret HUB_GIT_TOKEN (docs/setup.md, "Cloud agents"). Then run this again.' });
     if (reach.ok) {
@@ -2095,6 +2114,10 @@ export function main(argv) {
     command.run(args);
     return typeof process.exitCode === 'number' ? process.exitCode : 0;
   } catch (error) {
+    if (error instanceof NotOwnRepoError) {
+      console.error(error.message);
+      return 2;
+    }
     if (error instanceof UsageError) {
       console.error(error.message);
       const name = argv[0];
