@@ -38,6 +38,7 @@ const FROM: Record<Via, string> = { agent: "", web: "from the board", human: "by
 
 const ACCEPTED = "Accepted";
 const REJECTED = "Rejected";
+const READY_TO_CHECK = "Ready to check";
 const PASSED = "Passed";
 const FAILED = "Failed";
 
@@ -389,6 +390,12 @@ function readySaidBy(board: Board, ready: HubEvent): string {
   return `${ready.via === "agent" ? `${name}’s agent` : name} says so, ${formatTime(Date.parse(ready.at))}.`;
 }
 
+/** What the person checks, in the check's own criteria. Empty for a check without any. */
+function lookFor(gate: Gate): string {
+  const criteria = gate.criteria.map((criterion) => oneLine(criterion)).filter(Boolean);
+  return criteria.length > 0 ? cut(`Look for: ${criteria.map(withFullStop).join(" ")}`, PARAGRAPH_MAX) : "";
+}
+
 // Any person may pass or fail a check, so these rows are for everybody, whoever is chosen.
 function checkNeeds({ board }: HomeInput): HomeNeed[] {
   return board.gates
@@ -401,8 +408,8 @@ function checkNeeds({ board }: HomeInput): HomeNeed[] {
     .map(({ gate, ready }) => ({
       kind: "check" as const,
       id: gate.id,
-      sentence: `${oneLine(gate.title)} is ready to check.`,
-      small: readySaidBy(board, ready),
+      sentence: withFullStop(`${READY_TO_CHECK}: ${oneLine(gate.title)}`),
+      small: [readySaidBy(board, ready), lookFor(gate)].filter(Boolean).join(" "),
       field: null,
       keys: [KEY.pass, KEY.fail],
     }));
@@ -621,7 +628,7 @@ const POST_WORD = new Map([
   ["decision.accept", ACCEPTED],
   ["decision.reject", REJECTED],
   ["gate.add", "New check"],
-  ["gate.propose", "Ready to check"],
+  ["gate.propose", READY_TO_CHECK],
   ["gate.pass", PASSED],
   ["gate.fail", FAILED],
   ["kb.update", "Handbook"],
@@ -867,11 +874,11 @@ export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: s
   if (need.kind === "check" && (key === KEY.pass || key === KEY.fail)) {
     const gate = board.gates.find((candidate) => candidate.id === need.id);
     if (!gate) return null;
-    const verdict = key === KEY.pass ? PASSED : FAILED;
+    const verdict = `${key === KEY.pass ? PASSED : FAILED}: ${oneLine(gate.title)}`;
     const ready = latestReady(gate);
     // When a person marked it ready, no agent is waiting to read the verdict.
-    const readBy = ready?.via === "agent" ? ` ${nameOf(board, ready.by)}’s agent reads it before its next step.` : "";
-    return { post: { type: key === KEY.pass ? "gate.pass" : "gate.fail", ref: need.id, title: clip(`${verdict}: ${oneLine(gate.title)}`, TITLE_MAX) }, said: `${verdict}.${readBy}` };
+    const said = ready?.via === "agent" ? `${withFullStop(verdict)} ${nameOf(board, ready.by)}’s agent reads it before its next step.` : verdict;
+    return { post: { type: key === KEY.pass ? "gate.pass" : "gate.fail", ref: need.id, title: clip(verdict, TITLE_MAX) }, said };
   }
   if (need.kind === "decision" && (key === KEY.accept || key === KEY.reject)) {
     const title = oneLine(board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence);
