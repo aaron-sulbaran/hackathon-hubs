@@ -512,7 +512,7 @@ export function homePeople(input: HomeInput): HomePerson[] {
     return [
       {
         id: person.id,
-        name: firstName(person.name),
+        name: nameToPick(person, board.people),
         state: state.state,
         words: state.words,
         task: taskOf(board, person, state.itemId),
