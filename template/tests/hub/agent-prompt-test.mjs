@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -89,4 +89,75 @@ test("an unknown field or a stray brace is an error, not a silent gap", () => {
   assert.match(fillTemplate("{{NOPE}}", {}).error, /NOPE/);
   assert.match(fillTemplate("{{ x", {}).error, /\{\{/);
   assert.equal(renderAgentPrompt(eventConfig(), { people: [] }).error, "team.json has nobody in it.");
+});
+
+// docs/event-intake-prompt.md is written by hand. These tests keep it true to the hub:
+// the pages it names, the commands it gives, and the places that point to it.
+const intakePromptPath = "docs/event-intake-prompt.md";
+
+function intakePrompt() {
+  return readFileSync(join(templateRoot, intakePromptPath), "utf8");
+}
+
+/**
+ * Every file or folder a page names: a word with a slash in it, or a bare file name ending in .md, .json or .mjs.
+ * A name with <angle brackets> in it, such as kb/<page>.md, is a pattern and not a file, so it is left out.
+ */
+function pathsNamedIn(text) {
+  const words = text.split(/[\s"'`()]+/).map((word) => word.replace(/[.,:;]+$/, ""));
+  const paths = words.filter((word) => /^[\w.-]+(\/[\w.-]+)*\/?$/.test(word) && (word.includes("/") || /\.(md|json|mjs)$/.test(word)));
+  return [...new Set(paths)];
+}
+
+/**
+ * The usage that `./hub help <command>` prints, read in this process: nothing is started and nothing is written.
+ * For a word that is not a command, help prints its whole list, which does not start with that word.
+ */
+async function usageOf(command) {
+  const { main } = await import("../../scripts/hub.mjs");
+  const printed = [];
+  const log = console.log;
+  console.log = (text) => printed.push(String(text));
+  try {
+    main(["help", command]);
+  } finally {
+    console.log = log;
+  }
+  return printed.join("\n").split("\n\n")[0];
+}
+
+test("every page and file docs/event-intake-prompt.md names is in the hub", () => {
+  const named = pathsNamedIn(intakePrompt());
+  assert.ok(named.some((path) => path.startsWith("kb/")), "found no kb page in the prompt, so this test would check nothing");
+  for (const path of named) {
+    assert.ok(existsSync(join(templateRoot, path)), `${intakePromptPath} names ${path}, which this hub does not have`);
+  }
+});
+
+test("every ./hub command in docs/event-intake-prompt.md exists, and takes the flags the prompt gives it", async () => {
+  // A command runs to the next ./hub or to the end of its line. Its flags are the words in there that start with a dash.
+  // setup hands its flags on to scripts/setup.mjs, so a flag given to setup fails here until this test reads them there.
+  const calls = [...intakePrompt().matchAll(/\.\/hub ([a-z][\w-]*)(.*?)(?=\.\/hub |$)/gm)];
+  assert.ok(calls.length > 0, "found no ./hub command in the prompt, so this test would check nothing");
+  for (const [, command, rest] of calls) {
+    const usage = await usageOf(command);
+    assert.match(usage, new RegExp(`^hub ${command}( |$)`), `${intakePromptPath} names ./hub ${command}, which is not a command of the tool`);
+    for (const [, flag] of rest.matchAll(/\s(--?[a-zA-Z][\w-]*)/g)) {
+      assert.match(usage, new RegExp(`(^|[\\s[|])${flag}(?![\\w-])`), `${intakePromptPath} gives ${flag} to ./hub ${command}, which does not take it`);
+    }
+  }
+});
+
+test("the owner checklist and the map in AGENTS.md name docs/event-intake-prompt.md", () => {
+  for (const place of ["AGENTS.md", join("docs", "owner-checklist.md")]) {
+    assert.ok(readFileSync(join(templateRoot, place), "utf8").includes(intakePromptPath), `${place} no longer names ${intakePromptPath}`);
+  }
+});
+
+// The playbook is in the source repo, one folder above the template. A hub made from the template does not have it.
+const inSourceRepo = existsSync(join(templateRoot, "..", "packages", "create-hackathon-hub", "index.mjs"));
+
+test("the playbook names docs/event-intake-prompt.md", { skip: inSourceRepo ? false : "the playbook is in the source repo, not in a hub" }, () => {
+  const playbook = readFileSync(join(templateRoot, "..", "docs", "playbook.md"), "utf8");
+  assert.ok(playbook.includes(intakePromptPath), `docs/playbook.md in the source repo no longer names ${intakePromptPath}`);
 });

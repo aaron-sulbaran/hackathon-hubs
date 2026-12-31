@@ -83,6 +83,7 @@ docs/working-together.md  pulse, pull, PR, and merge rules with a worked day
 docs/agent-prompt.md  the onboarding prompt (rendered by ./hub setup; docs/setup.md is the same by hand)
 docs/standing-instruction.md  the short rule each agent saves
 docs/owner-checklist.md, docs/deploy.md  owner setup; running the board
+docs/event-intake-prompt.md  fills in rules, tracks, judging and schedule from the event's own pages
 docs/prompt-handoff.md  template for handing a task to a teammate's agent
 events/YYYY-MM-DD/    one JSON file per action (append-only, written by ./hub)
 kb/  design/  sources/   knowledge; images; raw notes (immutable)
