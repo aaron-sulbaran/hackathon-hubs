@@ -464,7 +464,7 @@ function shownFile(files: string[], shared: string[]): string | null {
 
 interface SharedFile {
   file: string;
-  /** The first names of the others who have it open, in team order: "Ada, Grace and Linus". */
+  /** The others who have it open, by the name a sentence gives them, in team order: "Ada, Grace and Linus". */
   others: string;
 }
 
@@ -546,13 +546,13 @@ export interface HomePost {
   type: string;
   /** "2:06 AM" */
   at: string;
-  /** "Linus’s agent" for an agent's post, the first name for a person's. */
+  /** "Linus’s agent" for an agent's post, the person's name for a person's. */
   by: string;
   /** Quiet words after the name: "from the board", "by hand", or nothing for an agent. */
   from: string;
   /** What the post says: the word for what happened, the thing it happened to, then the post's own sentence. */
   text: string;
-  /** The first name of who posted it. */
+  /** Who posted it, by the name a sentence gives them. */
   name: string;
   /** The item, question, decision or session the post is about, or null. */
   ref: string | null;
