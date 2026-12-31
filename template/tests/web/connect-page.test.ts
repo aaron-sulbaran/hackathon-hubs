@@ -282,3 +282,24 @@ describe("the sample moments for the connect screen", () => {
     expect(moment.team.people).toHaveLength(3);
   });
 });
+
+describe("what the connect screen does not leave to others", () => {
+  it("asks the unlock check itself, waits for its answer, and refuses before it loads the hub", () => {
+    const page = read(PAGE);
+    // The check answers with a promise. Tested without waiting, a promise always counts as yes.
+    expect(page).not.toMatch(/!sessionAllows\(/);
+    // Once for the tab's title, once for the page: a layout's check does not stop a page from rendering.
+    expect(page.match(/!\(await sessionAllows\(/g) ?? []).toHaveLength(2);
+    const body = page.slice(page.indexOf("export default"));
+    expect(body.indexOf("notFound()")).toBeGreaterThan(-1);
+    expect(body.indexOf("notFound()")).toBeLessThan(body.indexOf("getHub()"));
+  });
+
+  it("writes the cookie for a copy like the cookie for a name: the value encoded", () => {
+    expect(read(`${PARTS}/ConnectScreen.tsx`)).toMatch(/\$\{COPIED_COOKIE\}=\$\{encodeURIComponent\(/);
+  });
+
+  it("lets the data say whether a copy by hand took the whole line", () => {
+    expect(read(`${PARTS}/ConnectScreen.tsx`)).toContain("copiesTheWholeLine(");
+  });
+});

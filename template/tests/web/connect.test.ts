@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { agentLine, message } from "@/lib/hub/message.mjs";
 import { makeEvent } from "@/lib/hub/schema.mjs";
-import { connectView, COPIED_COOKIE, copiedAt, copiedValue, flagNameSize, flagWidth, isConnectPath, type ConnectInput } from "@/lib/web/connect";
+import { connectView, COPIED_COOKIE, copiedAt, copiedValue, copiesTheWholeLine, flagNameSize, flagWidth, isConnectPath, type ConnectInput } from "@/lib/web/connect";
 import { nameToPick } from "@/lib/web/people";
 import type { Board, HubEvent } from "@/lib/web/types";
 import { config, homeMoment, SAMPLE_REPO, team } from "../fixtures/home-states.mjs";
@@ -425,5 +425,28 @@ describe("small facts the page needs", () => {
 
   it("writes a name smaller from the seventh letter on, so a long one stays on the flag", () => {
     for (const [name, size] of [["Ada", 40], ["Grace", 40], ["Edsger", 40], ["Barbara", 39], ["Margaret", 34], ["Maximiliana", 24], ["Bartholomew", 24]] as const) expect(flagNameSize(name)).toBe(size);
+  });
+});
+
+describe("copying the line by hand", () => {
+  it("counts only when the whole line was taken, whatever space stands around it", () => {
+    expect(copiesTheWholeLine(GRACE_LINE, GRACE_LINE)).toBe(true);
+    expect(copiesTheWholeLine(`  ${GRACE_LINE}\n`, GRACE_LINE)).toBe(true);
+    // A part of the line pasted into an agent does not set anybody up.
+    expect(copiesTheWholeLine(GRACE_LINE.slice(0, 20), GRACE_LINE)).toBe(false);
+    expect(copiesTheWholeLine(GRACE_LINE.slice(5), GRACE_LINE)).toBe(false);
+    expect(copiesTheWholeLine("", GRACE_LINE)).toBe(false);
+    expect(copiesTheWholeLine("   ", GRACE_LINE)).toBe(false);
+    // A selection that began outside the box carries more than the line.
+    expect(copiesTheWholeLine(`Hi Grace. Connect your agent. ${GRACE_LINE}`, GRACE_LINE)).toBe(false);
+    // Somebody else's line is not this person's.
+    expect(copiesTheWholeLine(NAMELESS_LINE, GRACE_LINE)).toBe(false);
+  });
+});
+
+describe("ten minutes of waiting", () => {
+  it("begin to count as nothing came from exactly ten minutes on", () => {
+    expect(connectView(pressed(at("empty"), 10))?.waiting?.said).toBe(LATE);
+    expect(connectView({ ...pressed(at("empty"), 10), nowMs: at("empty").nowMs - 1 })?.waiting?.said).toBe(COPIED);
   });
 });
