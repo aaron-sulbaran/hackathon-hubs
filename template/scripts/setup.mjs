@@ -26,6 +26,7 @@ import {
   vercelFailure,
   accountActions,
   buildPlan,
+  requireApproved,
   checkTeam,
   collectAliases,
   commitEmailFor,
@@ -144,12 +145,30 @@ const OPTIONS = {
 
 class SetupError extends Error {}
 
+// Setup was about to act in an account without that action on its list:
+// a fault in setup, so main ends it with code 3 and no fix-it advice.
+class UnlistedActionError extends SetupError {
+  constructor(action) {
+    super(`it was about to ${action}, and that was not on the list it showed you.\nNothing more was done. This is a fault in setup; run ./hub setup --dry-run and report what it prints.`);
+  }
+}
+
 function say(text = "") {
   process.stdout.write(`${text}\n`);
 }
 
 function heading(number, title) {
   say(`\n[${number}/9] ${title}`);
+}
+
+// At each place that changes an account: stop instead of acting when the
+// list the person said yes to held no line for that account.
+function approvedOrStop(ctx, account, action) {
+  try {
+    requireApproved(ctx.approved, account, action);
+  } catch {
+    throw new UnlistedActionError(action);
+  }
 }
 
 // Children never inherit the token variables setup may have been handed.
@@ -608,6 +627,8 @@ function pushIfAhead(ctx) {
       return;
     }
   }
+  const repo = ctx.config.hub.repo || repoFromRemote(git(ctx, ["remote", "get-url", "origin"]).out) || "origin";
+  approvedOrStop(ctx, "github", `push to ${repo}`);
   const pushed = git(ctx, ["push", "-q", "-u", "origin", `HEAD:refs/heads/${branch}`]);
   say(pushed.ok ? `  Pushed ${branch}.` : `  Push failed: ${lastLine(pushed.err)}. Run: git pull --rebase && git push, then setup again.`);
 }
@@ -649,6 +670,7 @@ function invite(ctx) {
       say(`  ${login}: already has access.`);
       continue;
     }
+    approvedOrStop(ctx, "github", `invite ${login}`);
     const sent = sh(ctx, "gh", ["api", "-X", "PUT", `repos/${repo}/collaborators/${login}`, "-f", "permission=push", "--silent"]);
     if (sent.ok) ctx.inviteOutstanding = true;
     say(sent.ok ? `  ${login}: invited with write access.` : `  ${login}: invite failed (${lastLine(sent.err)}).`);
@@ -684,6 +706,7 @@ function stepGithub(ctx) {
     }
     const repoOwner = ctx.opts["github-owner"] ?? ctx.facts.gh.login;
     const fullName = `${repoOwner}/${repoName}`;
+    approvedOrStop(ctx, "github", `create the repo ${fullName}`);
     const created = sh(ctx, "gh", ["repo", "create", fullName, "--private", "--source", ".", "--push"]);
     if (!created.ok) throw new SetupError(`gh repo create ${fullName} failed: ${lastLine(created.err)}`);
     say(`  Created the private repo ${fullName} and pushed.`);
@@ -737,6 +760,7 @@ function productionEnvNames(ctx) {
 }
 
 function setEnv(ctx, name, value, { sensitive }) {
+  approvedOrStop(ctx, "vercel", `set ${name} on ${vercelProjectName(ctx)}`);
   const added = vercel(ctx, ["env", "add", name, "--environment", "production", sensitive ? "--sensitive" : "--no-sensitive", "--force", "--yes"], { input: value });
   if (!added.ok) throw new SetupError(`vercel env add ${name} failed: ${vercelFailure(added)}`);
   say(`  Set ${name} for production.`);
@@ -792,6 +816,7 @@ function linkProject(ctx) {
     }
   } else {
     say(`  Creating the Vercel project ${project} in scope ${scope}.`);
+    approvedOrStop(ctx, "vercel", `create the Vercel project ${project}`);
     const created = vercel(ctx, ["project", "create", project]);
     if (!created.ok) throw new SetupError(`vercel project create ${project} failed: ${vercelFailure(created)}`);
   }
@@ -804,6 +829,7 @@ function linkProject(ctx) {
 }
 
 function deploy(ctx) {
+  approvedOrStop(ctx, "vercel", `deploy ${vercelProjectName(ctx)}`);
   say("  Deploying (a couple of minutes)...");
   // --json: the CLI writes JSON anyway when a coding agent runs it, so always ask for it and parse it.
   const deployed = vercel(ctx, ["deploy", "--prod", "--yes", "--json"]);
@@ -1014,6 +1040,7 @@ async function stepTokens(ctx) {
     say("  Without a token the board shows the files from its last deploy and cannot save anything.");
     say("  With one GitHub token (this repo only) it reads the repo live and saves what people post from the board.");
     want = await ctx.asker.confirm("  Set it up now? It takes about two minutes.", false);
+    if (want) ctx.approved.vercel = true;
   }
   if (!want) {
     say("  Skipped. Any time later: ./hub setup --tokens");
@@ -1032,9 +1059,18 @@ async function stepTokens(ctx) {
     const missing = settings.filter((token) => !tokenFromEnv(token)).map((token) => (token.envNames.length > 1 ? "HUB_TOKEN" : token.envNames[0]));
     throw new SetupError(`--tokens --yes reads the token from the environment, and ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set. Export it, or run ./hub setup --tokens without --yes to paste it.`);
   }
-  linkProject(ctx);
+  const envTaken = fromEnv && (ctx.opts.yes || !process.stdin.isTTY);
+  if (ctx.opts.tokens && envTaken) {
+    const project = vercelProjectName(ctx);
+    const from = ctx.opts["separate-tokens"] ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
+    const gate = await askAccountActions(ctx, [
+      `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${ctx.config.hub.repo}`,
+      `Vercel   deploys ${project} again`,
+    ]);
+    if (gate) return gate;
+  }
   const values = new Map();
-  if (fromEnv && (ctx.opts.yes || !process.stdin.isTTY)) {
+  if (envTaken) {
     for (const token of settings) values.set(token, tokenFromEnv(token));
     say("  Using the token from the environment.");
   } else {
@@ -1053,7 +1089,9 @@ async function stepTokens(ctx) {
       }
       values.set(token, value);
     }
+    ctx.approved.vercel = true;
   }
+  linkProject(ctx);
   for (const token of settings) {
     const value = values.get(token);
     if (!value) throw new SetupError(`The ${token.label} token is empty.`);
@@ -1139,11 +1177,14 @@ async function gatherPlanFacts(ctx) {
   if (vercelProjectCheck.error) stops.push(vercelProjectCheck.error);
 
   // Only people setup will really invite: anyone with access or a pending
-  // invite is left out, by the same read-only calls invite() makes.
+  // invite is left out, by the same read-only calls invite() makes. That
+  // filter applies only to a repo that exists now; a repo this run creates
+  // invites everyone, whatever an older repo in the config would say.
+  const repoExistsNow = origin.ok || Boolean(ctx.opts.repo);
   let invitesToSend = people
     .filter((person) => person.id !== owner && person.github && person.github.toLowerCase() !== ownerLogin && isGithubLogin(person.github))
     .map((person) => person.github);
-  if (repo && ctx.facts.gh.loggedIn && invitesToSend.length) {
+  if (repoExistsNow && repo && ctx.facts.gh.loggedIn && invitesToSend.length) {
     const pending = sh(ctx, "gh", ["api", `repos/${repo}/invitations`, "--jq", ".[].invitee.login"]);
     const invited = new Set(pending.ok ? pending.out.split("\n").map((login) => login.trim().toLowerCase()).filter(Boolean) : []);
     invitesToSend = invitesToSend.filter(
@@ -1151,9 +1192,14 @@ async function gatherPlanFacts(ctx) {
     );
   }
 
-  // Something to push: commits the remote branch does not have yet, or setup
-  // files on disk that the GitHub step is about to commit and push.
-  let unpushed = false;
+  const hubCliPresent = existsSync(join(ctx.hubDir, HUB_CLI));
+  const onboardingMissing = people.filter((person) => !onboarding.has(person.id)).map((person) => person.id);
+
+  // Something to push: commits the remote branch does not have yet, setup
+  // files on disk that the GitHub step is about to commit, changes steps 2 to
+  // 5 would still make (so a dry run predicts the same push), or what step 6
+  // itself writes first: the recorded hub.repo and the ignore lines.
+  let unpushed = Boolean(ctx.opts.repo && !origin.ok);
   if (gitRepo && origin.ok) {
     if (git(ctx, ["rev-parse", "--verify", "-q", "HEAD"]).ok) {
       const remoteRef = `refs/remotes/origin/${currentBranch(ctx)}`;
@@ -1165,6 +1211,13 @@ async function gatherPlanFacts(ctx) {
       const present = SETUP_PATHS.filter((path) => existsSync(join(ctx.hubDir, path)));
       if (present.length) unpushed = git(ctx, ["status", "--porcelain", "--", ...present]).out !== "";
     }
+    if (!unpushed && repo && repo !== config.hub.repo) unpushed = true;
+    if (!unpushed) {
+      unpushed =
+        withIgnoreLines(readText(join(ctx.hubDir, ".gitignore")) ?? "", IGNORED_BY_SETUP).added.length > 0 ||
+        withIgnoreLines(readText(join(ctx.hubDir, ".vercelignore")) ?? "", VERCEL_IGNORED).added.length > 0;
+    }
+    if (!unpushed) unpushed = Boolean(eventChanges || teamChanges || !promptCurrent || (hubCliPresent && onboardingMissing.length));
   }
 
   return {
@@ -1177,11 +1230,11 @@ async function gatherPlanFacts(ctx) {
     teamIds: people.map((person) => person.id),
     githubLookups,
     promptCurrent,
-    hubCliPresent: existsSync(join(ctx.hubDir, HUB_CLI)),
-    onboardingMissing: people.filter((person) => !onboarding.has(person.id)).map((person) => person.id),
+    hubCliPresent,
+    onboardingMissing,
     gitRepo,
     uncommitted: !gitRepo || git(ctx, ["status", "--porcelain"]).out !== "",
-    originExists: origin.ok,
+    originExists: repoExistsNow,
     unpushed,
     plannedRepo: `${ctx.opts["github-owner"] ?? (ctx.facts.gh.login || "<you>")}/${ctx.opts["repo-name"] ?? `${event.slug}-hub`}`,
     repo,
@@ -1196,6 +1249,7 @@ async function gatherPlanFacts(ctx) {
     hubKeySet: names ? names.includes("HUB_KEY") : Boolean(ctx.state.hubKeySet),
     hubRepoSet: names ? names.includes("HUB_REPO") && ctx.state.hubRepo === repo : ctx.state.hubRepo === repo,
     newKey: Boolean(ctx.opts["new-key"]),
+    pendingNewKey: Boolean(pendingKey(ctx) && ctx.state.boardUrl),
     printLink: ctx.printLink,
     forceDeploy: Boolean(ctx.opts.deploy),
     deployOnly: deployOnly(ctx.opts, ctx.state),
@@ -1216,27 +1270,35 @@ function printAccountActions(actions) {
   for (const line of actions) say(`    ${line}`);
 }
 
-// Shows what setup is about to do in the owner's accounts and, without --yes,
-// asks once. Returns 0 to go on, 4 when the person says no, and 5 when a yes
-// was needed and nobody could give it.
+// Shows a list of account actions and, without --yes, asks once. A yes
+// approves each account that has a line in the list. Returns 0 to go on, 4
+// when the person says no, and 5 when a yes was needed and nobody could give it.
+async function askAccountActions(ctx, actions) {
+  if (actions.length === 0) return 0;
+  printAccountActions(actions);
+  if (!ctx.opts.yes) {
+    say("");
+    const answer = await ctx.asker.prompt("  Do it now? (y/N) ");
+    if (answer === null) {
+      say("");
+      say("Setup needs a yes before it creates anything. Show your person the list above, then run it again with --yes.");
+      return 5;
+    }
+    if (!/^y/i.test(answer)) {
+      say("  Nothing was created and nobody was invited. Your answers are saved in this folder.");
+      say("  When you are ready: ./hub setup");
+      return 4;
+    }
+  }
+  ctx.approved.github = ctx.approved.github || actions.some((line) => line.startsWith("GitHub"));
+  ctx.approved.vercel = ctx.approved.vercel || actions.some((line) => line.startsWith("Vercel"));
+  return 0;
+}
+
 async function confirmAccountActions(ctx) {
   const facts = await gatherPlanFacts(ctx);
   if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
-  const actions = accountActions(facts);
-  if (actions.length === 0) return 0;
-  printAccountActions(actions);
-  if (ctx.opts.yes) return 0;
-  say("");
-  const answer = await ctx.asker.prompt("  Do it now? (y/N) ");
-  if (answer === null) {
-    say("");
-    say("Setup needs a yes before it creates anything. Show your person the list above, then run it again with --yes.");
-    return 5;
-  }
-  if (/^y/i.test(answer)) return 0;
-  say("  Nothing was created and nobody was invited. Your answers are saved in this folder.");
-  say("  When you are ready: ./hub setup");
-  return 4;
+  return askAccountActions(ctx, accountActions(facts));
 }
 
 function writeSetupReport(ctx) {
@@ -1269,6 +1331,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     config: null,
     team: null,
     createdRepo: "",
+    approved: { github: false, vercel: false },
     byHand: [],
     boardCheckFailed: false,
     inviteOutstanding: false,
@@ -1305,7 +1368,8 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       await resolveTeam(ctx, false);
     }
     if (opts.tokens) {
-      await stepTokens(ctx);
+      const gate = await stepTokens(ctx);
+      if (gate) return gate;
       return ctx.boardCheckFailed ? 2 : 0;
     }
     if (onlyDeploy) {
@@ -1327,6 +1391,10 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     writeSetupReport(ctx);
     return ctx.boardCheckFailed ? 2 : 0;
   } catch (error) {
+    if (error instanceof UnlistedActionError) {
+      process.stderr.write(`Setup stopped: ${error.message}\n`);
+      return 3;
+    }
     if (error instanceof SetupError) {
       process.stderr.write(`\nSetup stopped: ${error.message}\nFix that and run ./hub setup again; finished steps are kept.\n`);
       return 1;

@@ -396,7 +396,7 @@ export function buildPlan(facts) {
       facts.vercel.installed ? (facts.vercel.loggedIn ? `vercel logged in as ${facts.vercel.username || "?"}, scope ${facts.vercel.scope || "?"}` : "vercel not logged in") : "vercel not installed",
     ].join(", "));
 
-  const stopFor = (pattern) => (facts.stops ?? []).find((message) => pattern.test(message));
+  const stopFor = (pattern) => (facts.stops ?? []).find((message) => message !== facts.vercelProjectError && pattern.test(message));
   const eventStop = stopFor(/event|--slug|--timezone|--starts|--submit-by/);
   if (eventStop) add("event", "stop", eventStop);
   else add("event", facts.eventConfirmed && !facts.eventChanges ? "done" : "todo",
@@ -454,10 +454,12 @@ export function accountActions(facts) {
   const githubActive = !facts.skipGithub && ghLoggedIn;
 
   let githubLine = false;
+  let repoCreated = false;
   if (!facts.deployOnly && githubActive && !facts.originExists) {
     lines.push(`GitHub   creates the private repo ${facts.plannedRepo} and pushes this folder to it`);
     githubLine = true;
-  } else if (!facts.deployOnly && !facts.skipGithub && facts.originExists && facts.unpushed) {
+    repoCreated = true;
+  } else if (!facts.deployOnly && facts.originExists && facts.unpushed) {
     lines.push(`GitHub   pushes this folder to ${facts.repo}`);
     githubLine = true;
   }
@@ -468,7 +470,7 @@ export function accountActions(facts) {
     lines.push(githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
   }
 
-  const vercelActive = !facts.skipVercel && Boolean(facts.vercel?.installed) && Boolean(facts.vercel?.loggedIn);
+  const vercelActive = !facts.skipVercel && Boolean(facts.vercel?.installed) && Boolean(facts.vercel?.loggedIn) && !facts.vercelProjectError;
   if (vercelActive) {
     const project = facts.vercelProject;
     const scope = facts.vercel.scope || "?";
@@ -479,21 +481,29 @@ export function accountActions(facts) {
       } else {
         lines.push(`Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
       }
-    } else if (facts.newKey) {
+    } else if (facts.newKey || facts.pendingNewKey) {
       lines.push(`Vercel   sets a new key on ${project} and deploys again`);
       lines.push("         everyone has to open the new unlock link");
     } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (facts.repo && !facts.hubRepoSet) || facts.needsDeploy) {
       lines.push(`Vercel   deploys ${project} again`);
     }
 
-    if (!facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet) {
-      const repo = facts.repo || facts.plannedRepo;
+    const tokenRepo = repoCreated ? facts.plannedRepo : facts.repo;
+    if (!facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet && tokenRepo) {
+      const repo = tokenRepo;
       const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
       lines.push(`Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${repo}`);
     }
   }
 
   return lines;
+}
+
+// The backstop behind the list: an account action this run did not show and
+// get a yes for stops here instead of happening.
+export function requireApproved(approved, account, action) {
+  if (approved?.[account]) return;
+  throw new Error(`${action} was not on the list`);
 }
 
 export function renderPlan(plan) {
