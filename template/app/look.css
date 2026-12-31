@@ -1,0 +1,14 @@
+/* The default look, "as it comes". A look changes only these values, never their names.
+   They live on .hub, the new pages' own root, so the older pages keep their own variables. */
+.hub {
+  --yellow: #FFE600; --ink: #141412; --casing: #FBF6EA; --casing-edge: #C9C2B0; --needs: #FF9330;
+  --pink: #FF5CA6; --sky: #00A3E8; --green: #0FA958;
+  --rubber: #1F1F1D; --paper: #F1EEE4; --live: #FFE600; --raise: #292926; --line: #42423C; --quiet: #BDB9AC; --field: #131312; --field-line: #77746A; --key: #11110F; --unlit: #45443C;
+  --live-side: #C7A500; --live-core: #FFEE70; --live-glow: rgb(255 214 0 / .5);
+  --body: #FFFCF4; --foot: #23221F; --body-line: color-mix(in oklab, #000000 30%, #FFFCF4); --ground: #FFE600;
+  --face: var(--font-archivo); --fit: 1; --wrap: none;
+  --gutter: 48px; --s: 1;
+  font: 400 17px/1.5 var(--font-archivo), sans-serif; font-variation-settings: "wdth" 100; -webkit-text-size-adjust: 100%;
+}
+@media (max-width: 760px) { .hub { --gutter: 18px; --s: .86; --off: 50px; font-size: 16px; } }
+.hub .code { font: 400 13px/1.5 var(--font-martian-mono), monospace; font-variation-settings: "wdth" 75; }

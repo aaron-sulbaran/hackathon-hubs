@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useRef, useState, useTransition, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { actOnce, newSaveGuard, type ActState, type SaveGuard } from "@/lib/web/act";
 import type { WebEventInput } from "@/lib/web/event-input";
 import { postEvent } from "@/lib/web/post-event";
 import type { TeamPerson } from "@/lib/web/types";
-import { useWho } from "./useWho";
+import { readWhoCookie, saveWhoCookie, useWho } from "./useWho";
 
 // What every client component may need: the team (for names and accents), who
 // holds this device, and one way to write an event as them.
@@ -26,6 +26,18 @@ const HubContext = createContext<HubContextValue | null>(null);
 export function HubProvider({ people, writesOff = null, children }: { people: TeamPerson[]; writesOff?: string | null; children: ReactNode }) {
   const [who, setWho] = useWho(people.map((person) => person.id));
   const [pickerOpen, setPickerOpen] = useState(false);
+  const router = useRouter();
+  // A person who chose before the cookie existed has the choice in localStorage only.
+  // Once, after hydration, it is copied to the cookie and the page is asked for again,
+  // so the server builds it for them. The mark keeps it from running a second time.
+  const carriedOver = useRef(false);
+  useEffect(() => {
+    if (carriedOver.current || who === null) return;
+    carriedOver.current = true;
+    if (readWhoCookie() === who) return;
+    saveWhoCookie(who);
+    router.refresh();
+  }, [who, router]);
   return <HubContext.Provider value={{ people, who, setWho, pickerOpen, setPickerOpen, writesOff }}>{children}</HubContext.Provider>;
 }
 

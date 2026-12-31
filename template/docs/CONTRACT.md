@@ -81,7 +81,7 @@ The samples use `@example.com` addresses and no `githubId` on purpose: an id-pre
 | type | who | ref | data | effect |
 |---|---|---|---|---|
 | `item.add` | anyone | new `t-` | `owner?`, `lane?`, `due?` (ISO with offset), `area?`, `why?` | creates an item, default lane `up_next` |
-| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`; first claim wins (below) |
+| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`, and a blocked item waits on nobody any more (`needs` and `blocker` cleared); first claim wins (below) |
 | `item.update` | anyone | item | any of `title`, `owner`, `lane`, `status`, `due`, `area` | patches the item |
 | `item.block` | anyone | item | `needs?` (person id or `team`) | lane `needs_human`, `text` says what is needed |
 | `item.done` | anyone | item | `links?` (array of urls or paths) | lane `done` |
@@ -100,6 +100,7 @@ The samples use `@example.com` addresses and no `githubId` on purpose: an id-pre
 | `session.start` | agent | new `s-` | `repo?`, `branch?`, `focus` | shows who is working on what right now |
 | `session.end` | agent | session | | closes it; `text` is a five line max summary |
 | `comment` | anyone | any id | | threaded comment on any object |
+| `submission.mark` / `submission.clear` | anyone | none | | sets or clears `submission`, the team's own mark that the project went in |
 | `pulse` | agent | none | `repo` (name, required), `branch?`, `pushed` (origin/<branch> exists and contains HEAD), `ahead`, `behind` (versus origin/main), `files` (changed since the merge-base with origin/main plus uncommitted, max 60), `pr?` (`{ number, url, state? }`), `item?` (the author's one in-flight item), `note?` (one line of intent) | state, not history: the latest per person per repo; counts for last seen; never in the activity feed |
 
 Lanes: `needs_human`, `in_flight`, `up_next`, `done`.
@@ -123,19 +124,20 @@ A question whose title starts with `Design review:` is a design review: its `tex
 ```js
 foldEvents(events, team) => {
   items:     [{ id, title, lane, owner, status, due, area, why, createdAt, updatedAt, createdBy, notes: [event], comments: [event] }],
-  questions: [{ id, title, text, for, blocking, status: 'open'|'settled', askedBy, askedAt, answers: [event], settled: event|null }],
-  decisions: [{ id, title, text, why, affects, status: 'proposed'|'accepted'|'rejected', proposedBy, proposedAt, resolved: event|null, comments }],
+  questions: [{ id, title, text, for, blocking, status: 'open'|'settled', askedBy, askedVia, askedAt, answers: [event], settled: event|null }],
+  decisions: [{ id, title, text, why, affects, status: 'proposed'|'accepted'|'rejected', proposedBy, proposedVia, proposedAt, resolved: event|null, comments }],
   gates:     [{ id, title, criteria, due, status: 'open'|'proposed'|'passed'|'failed', history: [event] }],
   sessions:  [{ id, by, agent, focus, repo, branch, startedAt, lastAt, endedAt, summary }],
   people:    [{ ...teamPerson, openItems: [id], openQuestions: [id], activeSession: id|null, lastSeenAt (latest event by the person; events `./hub setup` writes, agent `hub-setup`, do not count), pulses: [pulse] }],
   activity:  [event]            // newest first, everything except pulses
   pulses:    [{ id, by, agent, at, note, repo, branch, pushed, ahead, behind, files, pr, item }] // latest per person per repo, newest first
   overlaps:  [{ repo, file, people: [id], pulses: [{ by, branch, pushed, at, pr }] }] // files two or more people's pulses (under 4 hours old) both list
+  submission: null | { at, by, via, title } // the latest of submission.mark and submission.clear wins: a mark sets it from that event, a clear makes it null
   rejected:  [{ file, reason }] // events that failed validation, shown on the board, never thrown
 }
 ```
 
-`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected.
+`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected. A `title` is kept on one line: every run of whitespace and control characters in it becomes one space. Direction marks, zero width characters, the byte order mark and tag characters are removed. A `title` that is empty after that is rejected as missing.
 
 Fold details (additive; the shapes above are the minimum):
 
@@ -161,7 +163,7 @@ sources: [sources/2027-01-15-kickoff.md]
 
 Optional frontmatter keys: `summary:` (one line saying what the page answers; `./hub kb` shows it, falling back to the first line of prose) and `group:` (one of `rules`, `tracks`, `ideas`, `team`, `logistics`), which chooses the page's cluster on the home map; without it the slug decides. Keep each page under about 400 words and one topic. No wide tables; use short lists, which read on a phone. Link pages with `[[kb/slug]]`.
 
-There is no index to append to: `./hub kb` builds the list of every page from the pages themselves, so two people adding pages at once never edit the same file. `kb/index.md` is the center of the map and a hand-kept guide to the starter pages; edit it only to change that guide. `kb/playbook.md` holds the schedule in two sections, `## Deadlines` and `## Calendar`, one line per entry: `- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline`.
+There is no index to append to: `./hub kb` builds the list of every page from the pages themselves, so two people adding pages at once never edit the same file. `kb/index.md` is the center of the map and a hand-kept guide to the starter pages; edit it only to change that guide. `kb/playbook.md` holds the schedule in two sections, `## Deadlines` and `## Calendar`, one line per entry: `- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline`.
 
 ## The tool and git
 

@@ -25,7 +25,7 @@ export default async function DecidePage() {
   const { board, mentorOrder, nowIso, repo, error } = await getHub();
   const decisions = decisionViews(board, repo);
   const gates = gateViews(board, repo);
-  // Mentor and organizer questions fold into one list, and design reviews live on
+  // Mentor, sponsor and organizer questions fold into one list, and design reviews live on
   // the Design page; every other question keeps its own card.
   const mentorQuestions = mentorQuestionViews(board, mentorOrder, repo);
   const mentorIds = new Set(mentorQuestions.map((view) => view.question.id));

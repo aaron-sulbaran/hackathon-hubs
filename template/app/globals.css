@@ -95,7 +95,7 @@
   --color-board-tile-ink: var(--board-tile-ink);
   --color-board-rule: var(--board-rule);
 
-  --font-sans: var(--font-lexend), system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-sans: var(--font-archivo), system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
 
   --radius-card: 14px;
   --radius-control: 10px;

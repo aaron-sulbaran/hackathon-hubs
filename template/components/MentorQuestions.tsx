@@ -14,7 +14,7 @@ import { StatusGlyph } from "./StatusGlyph";
 import { useDraft } from "./useDraft";
 import { useNow } from "./useNow";
 
-// Every question the team wants to put to a mentor or an organizer, as one
+// Every question the team wants to put to a mentor, a sponsor or an organizer, as one
 // numbered list to read off a phone. Tap a row for its answers and a box to
 // add what the mentor said. Order comes from kb/mentor-questions.md, with the
 // ones still to ask first. The list folds under its heading: open while
@@ -177,6 +177,7 @@ function Row({
             </span>
             <span className={!settled && answers.length > 0 ? "font-semibold text-primary" : ""}>{state}</span>
             {row.kind === "organizer" && <Chip>Organizer</Chip>}
+            {row.kind === "sponsor" && <Chip>Sponsor</Chip>}
           </span>
         </span>
         <ChevronDownIcon size={18} className={`mt-0.5 shrink-0 text-ink-2 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />

@@ -117,6 +117,14 @@ export interface Person extends TeamPerson {
   pulses?: unknown[];
 }
 
+/** The team's own mark that the project went in: who set it, when and how. Null until someone marks it, and again after it is taken back. */
+export interface Submission {
+  at: string;
+  by: string;
+  via: Via;
+  title: string;
+}
+
 export interface Board {
   items: Item[];
   questions: Question[];
@@ -128,6 +136,8 @@ export interface Board {
   /** Latest pulse per person per repo, raw from the fold; read through lib/web/pulses.ts. */
   pulses?: unknown[];
   overlaps?: unknown[];
+  /** Set by submission.mark, cleared by submission.clear; the latest of the two wins. */
+  submission?: Submission | null;
   rejected: Array<{ file: string; reason: string }>;
 }
 

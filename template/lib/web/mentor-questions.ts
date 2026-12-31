@@ -1,7 +1,8 @@
 import type { Question } from "./types";
 
-// The questions the team wants to ask mentors and organizers are ordinary board
-// questions whose titles start with "Mentor question:" or "Organizer question:".
+// The questions the team wants to ask mentors, sponsors and organizers are ordinary
+// board questions whose titles start with "Mentor question:", "Sponsor question:"
+// or "Organizer question:".
 // The board shows them as one list. kb/mentor-questions.md decides the order:
 // each line under its "Questions to ask" heading starts with [[q-xxxx]], and
 // the page is read from the hub snapshot, so editing it reorders the list
@@ -11,18 +12,17 @@ export const MENTOR_QUESTIONS_FILE = "kb/mentor-questions.md";
 export const MENTOR_QUESTIONS_SLUG = "mentor-questions";
 export const MENTOR_LIST_TITLE = "Questions to ask mentors";
 
-export type AskKind = "mentor" | "organizer";
+export type AskKind = "mentor" | "sponsor" | "organizer";
 
-const PREFIX = /^\s*(mentor|organizer) question:\s*/i;
+const PREFIX = /^\s*(mentor|sponsor|organizer) question:\s*/i;
 
 /** Who a question is meant for, read from its title prefix, or null for an ordinary question. */
 export function askKind(title: string): AskKind | null {
-  const match = PREFIX.exec(title);
-  if (!match) return null;
-  return match[1]?.toLowerCase() === "organizer" ? "organizer" : "mentor";
+  const kind = PREFIX.exec(title)?.[1]?.toLowerCase();
+  return kind === "mentor" || kind === "sponsor" || kind === "organizer" ? kind : null;
 }
 
-/** The title without its "Mentor question:" or "Organizer question:" prefix. */
+/** The title without its "Mentor question:", "Sponsor question:" or "Organizer question:" prefix. */
 export function stripAskPrefix(title: string): string {
   return title.replace(PREFIX, "").trim();
 }
@@ -101,8 +101,8 @@ type QuestionLike = Pick<Question, "id" | "title" | "status" | "askedAt">;
 
 /**
  * The questions that belong in the one list, in the order to show them:
- * the ones the page lists (page order), then any other mentor or organizer
- * question (asked order). Settled questions keep that order but drop below
+ * the ones the page lists (page order), then any other mentor, sponsor or
+ * organizer question (asked order). Settled questions keep that order but drop below
  * every open one. Ids on the page that are not on the board are skipped.
  */
 export function orderMentorQuestions<T extends QuestionLike>(questions: T[], order: string[] | null): T[] {

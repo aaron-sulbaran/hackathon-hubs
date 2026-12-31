@@ -1,9 +1,9 @@
 // CLI integration tests against a throwaway bare remote and clones. Run: node --test tests/hub/*-test.mjs
 // Set HUB_TEST_TMP to choose where the throwaway repos go (default: the OS temp folder).
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,11 @@ function eventFilesIn(clone) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((day) => readdirSync(join(dir, day)).map((file) => `${day}/${file}`));
 }
+
+// The scratch hub goes when the suite ends, so a night of test runs does not fill the temp folder.
+after(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 before(() => {
   mkdirSync(BASE_TMP, { recursive: true });
@@ -220,7 +225,7 @@ test('a clone whose hub commits conflict with origin: sync says NOT synced and f
 
 test('status shows the submission deadline from hub.config.json when the playbook has none', async () => {
   const status = await hub(cloneA, 'ada', ['status']);
-  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions due \(in /);
+  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions close \(in /);
 });
 
 test('status names who an item waits on only when a block said so', async () => {
@@ -254,6 +259,8 @@ test('a hub folder inside another repo never commits or pushes there', async () 
   assert.equal(noted.code, 2);
   assert.match(noted.stderr, /is not the top of its own git repo/);
   assert.equal(sh(['rev-parse', 'HEAD'], outer), head);
+  // Refused before anything is written: no event file is left in somebody else's repo.
+  assert.equal(sh(['status', '--porcelain'], outer), '');
 });
 
 test('human-only commands refuse without --human and write via human with it', async () => {

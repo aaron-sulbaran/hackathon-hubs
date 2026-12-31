@@ -46,7 +46,21 @@ export function initials(name: string): string {
 }
 
 export function firstName(name: string): string {
-  return name.split(" ")[0] ?? name;
+  return name.trim().split(/\s+/)[0] ?? name;
+}
+
+/** A name for comparing only: two names that look alike on the page are the same one. */
+const asCompared = (name: string) => name.trim().split(/\s+/).join(" ").toLowerCase();
+
+/**
+ * What a person is called where somebody says who they are: the first name, the full name when two on the
+ * team share the first, and the id in brackets behind it when they share both. The wrong pick connects an agent as somebody else.
+ */
+export function nameToPick(person: Pick<Person, "id" | "name">, team: Pick<Person, "id" | "name">[]): string {
+  const first = firstName(person.name);
+  const sameFirst = team.filter((candidate) => asCompared(firstName(candidate.name)) === asCompared(first));
+  if (sameFirst.length < 2) return first;
+  return sameFirst.filter((candidate) => asCompared(candidate.name) === asCompared(person.name)).length < 2 ? person.name : `${person.name} (${person.id})`;
 }
 
 /** A person is active with an open, non-idle session; idle with an open idle one; away otherwise. */

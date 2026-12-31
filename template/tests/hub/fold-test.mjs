@@ -56,6 +56,19 @@ test('item lifecycle: add, claim, update, note, comment, block, done', () => {
   assert.equal(item.updatedAt, events[5].at);
   // A block that names nobody (an empty name in a hand-made post) waits on the team.
   assert.equal(foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: '' })], team, { now: NOW }).items[0].needs, 'team');
+  // A file written by hand can hold anything there: blank or not text also means the team, and a name is trimmed.
+  for (const [given, expected] of [['   ', 'team'], [{}, 'team'], [['ada'], 'team'], [7, 'team'], [true, 'team'], [null, 'team'], [' ada ', 'ada']]) {
+    const blocked = foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: given })], team, { now: NOW }).items[0];
+    assert.equal(blocked.needs, expected, `needs ${JSON.stringify(given)}`);
+  }
+  // Whoever picks a blocked item up has it in flight: it waits on nobody any more, for them or for the first owner.
+  for (const claimer of ['ada', 'grace']) {
+    const pickedUp = foldEvents([...events, ev(6, claimer, 'item.claim', 't-aaaa', 'Feed parser')], team, { now: NOW }).items[0];
+    assert.equal(pickedUp.lane, 'in_flight', claimer);
+    assert.equal(pickedUp.owner, claimer);
+    assert.equal(pickedUp.blocker, null, `${claimer} still carries the old block`);
+    assert.equal(pickedUp.needs, null, `${claimer} still waits on someone`);
+  }
 
   events.push(ev(6, 'grace', 'item.done', 't-aaaa', 'Merged', { links: ['https://example.com/pr/1'] }));
   board = foldEvents(events, team, { now: NOW });
@@ -288,6 +301,14 @@ test('titles and text over the limits are clipped, not rejected', () => {
   assert.equal(made.error, null);
   assert.equal(made.data.title.length, TITLE_MAX);
   assert.match(made.data.id, /^\d{13}-ada-[a-z0-9]{4}$/);
+  // A character that takes two code units (an emoji) is never cut in half, wherever the cut falls.
+  const halfACharacter = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  for (let before = TITLE_MAX - 6; before <= TITLE_MAX; before += 1) {
+    const clipped = makeEvent({ by: 'ada', via: 'agent', agent: 'codex', type: 'note', title: `${'x'.repeat(before)}\u{1F600}\u{1F600} and more words after it` }).data.title;
+    assert.ok(clipped.length <= TITLE_MAX, `${before}: ${clipped.length}`);
+    assert.doesNotMatch(clipped, halfACharacter, `cut inside a character with ${before} before it`);
+    assert.ok(clipped.endsWith('...'), `${before}`);
+  }
 });
 
 test('makeEvent drops agent for non-agent via and returns errors as data', () => {
@@ -308,4 +329,38 @@ test('events written by setup do not count as last seen', () => {
   const person = (id) => board.people.find((candidate) => candidate.id === id);
   assert.equal(person('ada').lastSeenAt, null, 'the setup owner was not seen by writing setup events');
   assert.equal(person('grace').lastSeenAt, events[1].at, 'a real event still counts');
+});
+
+test('submitted: nothing until someone marks it, and the mark says who, when and how', () => {
+  const quiet = foldEvents([ev(0, 'ada', 'item.add', 't-aaaa', 'Feed parser')], team, { now: NOW });
+  assert.equal(quiet.submission, null);
+  assert.equal(foldEvents([], team, { now: NOW }).submission, null);
+
+  const mark = ev(30, 'grace', 'submission.mark', undefined, 'Submitted', {}, { via: 'web', agent: undefined });
+  const board = foldEvents([ev(0, 'ada', 'item.add', 't-aaaa', 'Feed parser'), mark], team, { now: NOW });
+  assert.deepEqual(board.submission, { at: mark.at, by: 'grace', via: 'web', title: 'Submitted' });
+  assert.deepEqual(board.rejected, []);
+});
+
+test('submitted: the latest of mark and clear wins, whatever order the files come in', () => {
+  const first = ev(30, 'grace', 'submission.mark', undefined, 'Submitted');
+  const clear = ev(40, 'ada', 'submission.clear', undefined, 'The form bounced');
+  const second = ev(50, 'linus', 'submission.mark', undefined, 'Submitted, with the video');
+
+  assert.equal(foldEvents([first, clear], team, { now: NOW }).submission, null, 'a clear after a mark takes it back');
+  assert.equal(foldEvents([clear], team, { now: NOW }).submission, null, 'a clear with nothing marked is nothing');
+  const again = foldEvents([first, clear, second], team, { now: NOW }).submission;
+  assert.deepEqual(again, { at: second.at, by: 'linus', via: 'agent', title: 'Submitted, with the video' });
+  // Two marks: the later one is the fact. The fold sorts by time, so the order of the list does not matter.
+  assert.equal(foldEvents([second, first], team, { now: NOW }).submission.at, second.at);
+  assert.equal(foldEvents([second, clear, first], team, { now: NOW }).submission.at, second.at);
+  assert.equal(foldEvents([clear, first], team, { now: NOW }).submission, null);
+});
+
+test('submitted: marking counts as a sign of life for the person, and needs no ref', () => {
+  const mark = ev(30, 'grace', 'submission.mark', undefined, 'Submitted');
+  assert.equal(validateEvent(mark, { teamIds: team.people.map((person) => person.id) }).ok, true);
+  assert.equal(validateEvent({ ...mark, type: 'submission.clear' }, { teamIds: team.people.map((person) => person.id) }).ok, true);
+  const board = foldEvents([mark], team, { now: NOW });
+  assert.equal(board.people.find((person) => person.id === 'grace').lastSeenAt, mark.at);
 });

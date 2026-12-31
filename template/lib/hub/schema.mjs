@@ -90,11 +90,36 @@ export function eventRelPath(event) {
   return `events/${String(event.at).slice(0, 10)}/${event.id}.json`;
 }
 
+/**
+ * Characters that change how a line is drawn without taking any room in it: direction marks,
+ * zero width characters, the byte order mark and the tag block. Written as the inside of a
+ * character class, for a pattern with the u flag.
+ */
+export const STEERING_CLASS = '\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\u{E0000}-\\u{E007F}';
+const STEERING = new RegExp(`[${STEERING_CLASS}]`, 'gu');
+
+/**
+ * One line of a value: every run of whitespace and control characters becomes one space,
+ * then the ends are trimmed. Direction marks and zero width characters are removed, since
+ * they can reverse or hide the tail of a line. A value that is not a string or a number
+ * gives an empty string.
+ * @param {unknown} value
+ */
+export function oneLine(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value)
+    .replace(STEERING, '')
+    .replace(/[\s\u0000-\u001F\u007F-\u009F\u2028\u2029]+/gu, ' ')
+    .trim();
+}
+
 /** @param {unknown} value @param {number} max */
 export function clip(value, max) {
   const text = String(value ?? '').replace(/\s+$/u, '');
   if (text.length <= max) return text;
-  return text.slice(0, max - 3).trimEnd() + '...';
+  // Never cut a character in half: one that takes two code units (an emoji) goes whole or not at all.
+  const kept = text.slice(0, max - 3).replace(/[\uD800-\uDBFF]$/u, '');
+  return kept.trimEnd() + '...';
 }
 
 /** @param {string} id */
@@ -143,7 +168,7 @@ export function validateEvent(obj, options = {}) {
   if (typeof obj.type !== 'string' || !/^[a-z][a-z0-9_.-]*$/.test(obj.type)) {
     return { ok: false, reason: 'type missing or malformed' };
   }
-  if (typeof obj.title !== 'string' || !obj.title.trim()) return { ok: false, reason: 'title missing' };
+  if (typeof obj.title !== 'string' || !oneLine(obj.title)) return { ok: false, reason: 'title missing' };
   if (obj.text !== undefined && obj.text !== null && typeof obj.text !== 'string') {
     return { ok: false, reason: 'text must be a string' };
   }
@@ -205,7 +230,7 @@ export function validateEvent(obj, options = {}) {
   const event = {
     ...obj,
     v: 1,
-    title: clip(obj.title.trim(), TITLE_MAX),
+    title: clip(oneLine(obj.title), TITLE_MAX),
     data,
   };
   if (typeof obj.text === 'string') event.text = clip(obj.text, TEXT_MAX);
@@ -231,7 +256,7 @@ export function makeEvent(input) {
     ...(input.via === 'agent' && input.agent ? { agent: input.agent } : {}),
     type: input.type,
     ...(input.ref ? { ref: input.ref } : {}),
-    title: clip(String(input.title ?? '').trim(), TITLE_MAX),
+    title: clip(oneLine(input.title ?? ''), TITLE_MAX),
     ...(input.text ? { text: clip(input.text, TEXT_MAX) } : {}),
     data: input.data ?? {},
   };

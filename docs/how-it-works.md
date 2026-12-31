@@ -148,7 +148,7 @@ Pages are edited in place, unlike events. After writing one, an agent runs `./hu
 
 Anywhere in text, three kinds of link become edges on the knowledge map: `[[kb/judging]]` for a page, `[[t-a3f9]]` for an item or other board id, and `@grace` for a person.
 
-`kb/playbook.md` is special: the board reads its `## Deadlines` and `## Calendar` sections as the schedule, one line per entry (`- 2027-01-17T11:00-05:00 | Submissions due | kind: deadline`).
+`kb/playbook.md` is special: the board reads its `## Deadlines` and `## Calendar` sections as the schedule, one line per entry (`- 2027-01-17T11:00-05:00 | Submissions close | kind: deadline`).
 
 ## How the board reads
 

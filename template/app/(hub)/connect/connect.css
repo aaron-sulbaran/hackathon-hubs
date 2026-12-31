@@ -1,0 +1,138 @@
+/* The connect screen: one plug, one outlet, one line to copy.
+   The design's own rules, each one under .hub.connect. The keys, the plain button and the code face come from home.css and look.css.
+   The rules this page adds itself are at the end. */
+.hub.connect { --focus: var(--on-ground, var(--ink)); --H: min(100svh, 62.5vw); min-height: 100svh; background: var(--ground, var(--yellow)); color: var(--on-ground, var(--ink)); overflow-x: clip; font-size: 18px; position: relative; }
+.hub.connect .top { position: relative; z-index: 3; display: flex; align-items: center; padding: 20px 64px; }
+.hub.connect .who-us { display: flex; align-items: center; gap: 12px; min-height: 44px; text-decoration: none; line-height: 1.25; }
+.hub.connect .who-us svg { width: 42px; height: 42px; }
+.hub.connect .who-us svg path:nth-child(1) { fill: var(--on-ground, #141412); }
+.hub.connect .who-us svg path:nth-child(2) { fill: var(--ground, #FFE600); }
+.hub.connect .who-us b { display: block; font-weight: 750; }
+.hub.connect .who-us small { font-size: 15px; }
+.hub.connect h1, .hub.connect #event { font-family: var(--face), var(--font-archivo), sans-serif; font-weight: 800; font-stretch: 116%; font-synthesis: none; }
+.hub.connect h1 { font-size: calc(min(4.1vw, 7svh, 66px) * (.4 + .6 * var(--fit, 1))); line-height: 1; letter-spacing: -.015em; text-wrap: balance; }
+.hub.connect .stage { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: var(--H); }
+.hub.connect main { position: relative; z-index: 2; width: min(34.5vw, 496px); margin-left: 64px; padding: clamp(10px, 5svh, 56px) 0 24px; pointer-events: none; min-height: calc(100svh - 86px); display: flex; flex-direction: column; }
+.hub.connect main > * { pointer-events: auto; }
+.hub.connect .step { margin-top: 30px; }
+.hub.connect .line { background: #1F1F1D; color: #F1EEE4; border-radius: 4px; padding: 18px 20px 20px; --focus: #FFE600; }
+.hub.connect .line code { display: block; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; }
+.hub.connect .line .press { margin-top: 16px; width: 100%; font-size: 18px; min-height: 54px; }
+.hub.connect .step > p { margin-top: 14px; line-height: 1.45; max-width: 460px; text-wrap: pretty; }
+.hub.connect .step > .big { margin-top: 0; font-size: 24px; font-weight: 750; line-height: 1.25; }
+.hub.connect .step ul { margin-top: 14px; border-top: 2px solid currentColor; max-width: 460px; }
+.hub.connect .step li { padding: 11px 0; border-bottom: 1px solid color-mix(in oklab, currentColor 32%, transparent); font-weight: 600; line-height: 1.35; }
+.hub.connect .plain { margin-top: 8px; font-weight: 600; text-decoration-color: currentColor; }
+.hub.connect .slip { background: #1F1F1D; color: #F1EEE4; border-radius: 4px; padding: 14px 18px; display: grid; grid-template-columns: auto 1fr; gap: 0 14px; line-height: 1.4; margin-top: 18px; max-width: 460px; }
+.hub.connect .slip span { color: #BDB9AC; font-size: 16px; line-height: 1.55; }
+.hub.connect .slip b { display: block; }
+.hub.connect .press.dark { margin-top: 20px; min-height: 54px; padding: 12px 26px; font-size: 18px; }
+.hub.connect .fine { margin-top: auto; padding-top: 26px; font-size: 16px; line-height: 1.45; }
+.hub.connect #more, .hub.connect #again { padding-inline: 0; }
+.hub.connect #more { display: block; min-height: 44px; }
+.hub.connect #more[hidden] { display: none; }
+.hub.connect[data-step="start"] .waiting-step, .hub.connect[data-step="start"] .done-step, .hub.connect[data-step="waiting"] .start-step, .hub.connect[data-step="waiting"] .done-step, .hub.connect[data-step="connected"] .start-step, .hub.connect[data-step="connected"] .waiting-step { display: none; }
+.hub.connect[data-step="connected"] .trouble { display: none; }
+.hub.connect .fine .trouble { margin: 0; }
+.hub.connect .waiting-step, .hub.connect .done-step { animation: words .22s ease-out; }
+@keyframes words { from { opacity: 0; transform: translateY(8px); } }
+@media (max-width: 1080px) and (min-width: 761px) {
+  .hub.connect .top { padding: 16px 40px; }
+  .hub.connect main { margin-left: 40px; width: 38vw; }
+  .hub.connect { font-size: 16px; }
+  .hub.connect .line code { font-size: 14px; }
+}
+@media (max-width: 760px) {
+  .hub.connect { --H: 88vw; font-size: 17px; display: flex; flex-direction: column; }
+  .hub.connect .top { padding: 8px 20px 0; }
+  .hub.connect .who-us svg { width: 34px; height: 34px; }
+  .hub.connect main { width: auto; margin: 0; padding: 6px 20px 16px; min-height: 0; flex: 1; display: grid; grid-template-rows: auto calc(var(--H) - 7vw) auto 1fr; }
+  /* The title keeps room for two lines, so nothing under it moves when it gets shorter. */
+  .hub.connect h1 { font-size: calc(clamp(27px, 8.2vw, 34px) * (.4 + .6 * var(--fit, 1))); min-height: 2lh; }
+  .hub.connect .stage { top: calc(58px + 2 * clamp(27px, 8.2vw, 34px)); bottom: auto; margin-top: -7vw; }
+  .hub.connect .hole { pointer-events: none; }
+  .hub.connect .step { margin-top: 0; }
+  .hub.connect .line { padding: 14px 16px 16px; }
+  .hub.connect .line code { font-size: 14px; line-height: 1.5; }
+  .hub.connect .line .press { margin-top: 12px; }
+  .hub.connect .step > p { margin-top: 10px; }
+  .hub.connect .step > .big { font-size: 22px; }
+  .hub.connect .step li { padding: 8px 0; }
+  .hub.connect .step ul { margin-top: 10px; }
+  .hub.connect .slip { margin-top: 12px; }
+  .hub.connect .press.dark { width: 100%; margin-top: 14px; }
+  .hub.connect .fine { padding-top: 18px; font-size: 15px; }
+}
+@media (min-width: 761px) { .hub.connect .hole { display: none; } }
+
+/* ---------- the drawn scene: the strip's outlet, large. data-step on the page's root places the plug ---------- */
+.hub.connect .flat-connect { position: absolute; inset: 0; overflow: hidden; }
+.hub.connect .flat-connect svg { position: absolute; width: 54%; right: 1%; bottom: 13%; height: auto; overflow: visible; }
+.hub.connect .flat-connect .plate { fill: var(--body); }
+.hub.connect .flat-connect .side { fill: color-mix(in oklab, var(--body) 72%, #000); }
+.hub.connect .flat-connect .under { fill: var(--foot); }
+.hub.connect .flat-connect .rocker { fill: #161513; }
+.hub.connect .flat-connect .lamp { fill: #45443C; transition: fill .1s .16s; }
+.hub.connect .flat-connect .face { fill: none; stroke: var(--body-line); stroke-width: 5; }
+.hub.connect .flat-connect .slots { fill: #0B0B0A; }
+.hub.connect .flat-connect .plug { transition: transform .26s cubic-bezier(.5, 0, .9, .6); transform: translate(200px, 44px); }
+.hub.connect .flat-connect .plug .body { fill: var(--cable); }
+.hub.connect .flat-connect .plug .shade { fill: none; stroke: rgb(0 0 0 / .3); stroke-width: 3.5; }
+.hub.connect .flat-connect .cord { fill: none; stroke: var(--cable); stroke-width: 24; stroke-linecap: round; }
+.hub.connect .flat-connect .flag { fill: #FBF6EA; }
+/* A long name gets smaller, so the flag stays on the screen. The size stands after the shorthand, which would reset it. */
+.hub.connect .flat-connect text { font: 800 40px var(--font-archivo), sans-serif; font-size: var(--name, 40px); fill: #141412; text-anchor: middle; }
+.hub.connect[data-step="waiting"] .flat-connect .plug { transform: translate(96px, 0); }
+.hub.connect[data-step="connected"] .flat-connect .plug { transform: none; }
+.hub.connect[data-step="connected"] .flat-connect .lamp { fill: var(--live-core); }
+.hub.connect .flat-connect .slots { transition: opacity .01s .2s; }
+.hub.connect[data-step="connected"] .flat-connect .slots { opacity: 0; }
+@media (max-width: 760px) { .hub.connect .flat-connect svg { width: 94%; right: 3%; bottom: 9%; } }
+@media (prefers-reduced-motion: reduce) { .hub.connect .flat-connect * { transition: none !important; } }
+
+/* ---------- the header: the event, and who you are with the list behind it ---------- */
+.hub.connect .who-us > span { position: relative; }
+.hub.connect .who-us b a { color: inherit; text-decoration: none; }
+.hub.connect .who-us summary { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; position: relative; cursor: pointer; }
+.hub.connect .who-us summary::-webkit-details-marker { display: none; }
+.hub.connect .who-us summary::before { content: ""; position: absolute; inset: -8px -12px -14px 0; }
+.hub.connect .who-us summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.hub.connect .who-us details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+/* The names, as rows: dark over the page in the header, and on the page itself when nobody is chosen. */
+.hub.connect .rows { list-style: none; margin: 0; padding: 4px 0; background: #1F1F1D; color: #F1EEE4; border-radius: 4px; --focus: #FFE600; }
+.hub.connect .rows button { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 48px; padding: 12px 16px; background: none; border: 0; color: inherit; font: inherit; font-weight: 650; text-align: left; cursor: pointer; }
+.hub.connect .rows small { font-size: 15px; font-weight: 450; color: #BDB9AC; }
+.hub.connect .rows span { margin-left: auto; font-size: 15px; font-weight: 450; color: #BDB9AC; }
+.hub.connect .step .rows { margin-top: 0; border: 0; }
+.hub.connect .step .rows li { padding: 0; border-bottom: 0; }
+.hub.connect .rows li + li, .hub.connect .step .rows li + li { border-top: 1px solid #3A3A36; }
+@media (hover: hover) { .hub.connect .rows button:hover { background: #2E2E2A; } }
+.hub.connect .who-us .rows { position: absolute; z-index: 6; top: calc(100% + 10px); left: 0; width: max-content; min-width: 260px; max-width: min(420px, calc(100vw - 40px)); max-height: min(420px, 70svh); overflow-y: auto; box-shadow: 0 14px 30px rgb(0 0 0 / .35); }
+.hub.connect .who-us .rows li + li { border-top: 0; }
+@media (max-width: 760px) { .hub.connect .who-us .rows { left: -46px; } }
+/* Under the team's key, and it stays. */
+.hub.connect .receipt { margin-top: 4px; max-width: 460px; font-weight: 600; line-height: 1.4; }
+.hub.connect .fine p + p { margin-top: 6px; }
+.hub.connect .fine a { font-weight: 600; text-underline-offset: 3px; }
+/* The browser did not let the page copy: the line is selected, and it has to be seen on the dark box. */
+.hub.connect .line code::selection { background: #FFE600; color: #141412; }
+.hub.connect .step .sorry { font-weight: 650; }
+.hub.connect[data-step="connected"] .fine { display: none; }
+.hub.connect .step > p .code { font-size: 15px; white-space: nowrap; }
+@media (max-width: 760px) { .hub.connect .step > p .code { font-size: 14px; } }
+
+/* ---------- this page's own rules, not in the design's stylesheets ---------- */
+/* The look's ground behind the page, so no dark strip shows when a phone pulls it down. */
+html:has(.hub.connect) { background: #FFE600; }
+/* The home page leaves room under it for its tab bar on a phone. There is none here, and the first step fits the screen exactly. */
+@media (max-width: 760px) { .hub.connect { padding-bottom: 0; } }
+/* The page moves the focus to the title when the key it was on goes away. Nothing can be pressed there, so it wears no frame. */
+.hub.connect #title:focus { outline: none; }
+/* The app's reset takes the line from under every link; the design counts on it. */
+.hub.connect .fine a { text-decoration: underline; }
+/* Without a script nobody can be chosen: "As Grace" stays as words that do not open, as on the home page. */
+@media (scripting: none) {
+  .hub.connect .who-us summary { visibility: hidden; pointer-events: none; }
+  .hub.connect .who-us summary small { visibility: visible; }
+  .hub.connect .who-us .rows { display: none; }
+}

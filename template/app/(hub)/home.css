@@ -1,0 +1,239 @@
+/* The home page in the default look, the power strip. Casing white is for things you press, yellow is for what is live, orange is for what needs you.
+   The design's own rules, each one under .hub, so this file can stay loaded while a person is on an older page.
+   The look's variables are in app/look.css. No picture is loaded here: the strip and the switch are drawn. */
+.hub * { box-sizing: border-box; }
+.hub [hidden] { display: none !important; }
+html:has(.hub) { scroll-behavior: smooth; }
+.hub h1, .hub h2, .hub h3, .hub p, .hub ul, .hub ol, .hub dl, .hub dd, .hub figure { margin: 0; padding: 0; }
+.hub ul, .hub ol { list-style: none; }
+.hub a { color: inherit; }
+.hub button, .hub input, .hub textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+.hub button, .hub summary, .hub label { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.hub img, .hub svg { display: block; }
+.hub .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hub :focus-visible { outline: 3px solid var(--focus, var(--live)); outline-offset: 3px; }
+
+/* ---------- things you press ---------- */
+.hub .press { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 10px 20px; border: 0; border-radius: 3px; font-weight: 700; text-decoration: none; background: var(--casing); color: var(--ink); box-shadow: 0 3px 0 var(--casing-edge); transition: transform .09s ease-in, box-shadow .09s ease-in, background-color .12s; }
+@media (hover: hover) { .hub .press:hover { background: #fff; } }
+.hub .press:active { transform: translateY(3px); box-shadow: 0 0 0 var(--casing-edge); }
+.hub .press.dark { background: var(--ink); color: var(--casing); box-shadow: 0 3px 0 #000; }
+@media (hover: hover) { .hub .press.dark:hover { background: #2b2b27; } }
+/* the switch: its place and size here, its drawing with the flat strip at the end of this file */
+.hub .switch { --f: 1; display: block; width: 80px; height: 64px; flex: none; }
+.hub .switch.needs { --f: 0; } .hub .switch.on { --f: 5; }
+
+/* ---------- the hub ---------- */
+.hub { background: var(--rubber); color: var(--paper); min-height: 100svh; overflow-x: clip; }
+.hub h1, .hub h2, .hub .left, .hub #event { font-family: var(--face), var(--font-archivo), sans-serif; font-weight: 750; font-stretch: 112%; font-synthesis: none; }
+.hub h2 { font-size: calc(25px * (.5 + .5 * var(--fit))); line-height: 1.2; }
+.hub .bar { display: flex; align-items: center; gap: 32px; padding: 14px var(--gutter); border-bottom: 1px solid var(--line); }
+.hub .bar .who-us { min-height: 44px; display: flex; align-items: center; gap: 12px; text-decoration: none; margin-right: auto; }
+.hub .bar .who-us img { width: 40px; height: 40px; }
+.hub .bar .who-us b { display: block; line-height: 1.2; }
+.hub .bar .who-us small { display: block; font-size: 14px; color: var(--quiet); line-height: 1.3; }
+.hub .bar nav { display: flex; gap: 4px; }
+.hub .bar nav a, .hub .tabs a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; text-decoration: none; font-weight: 550; border-radius: 3px; }
+@media (hover: hover) { .hub .bar nav a:hover { background: var(--raise); } }
+.hub .count { font-family: var(--font-archivo), sans-serif; display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 7px; padding: 0 6px; border-radius: 3px; background: var(--needs); color: var(--ink); font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.hub .count.none { background: var(--unlit); color: var(--paper); }
+.hub .tabs { display: none; }
+
+.hub .time { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; }
+.hub .clock { grid-row: 1 / -1; padding: 26px 40px 34px var(--gutter); }
+.hub .clock h1 { font-size: calc(25px * (.5 + .5 * var(--fit))); line-height: 1.2; margin-bottom: 18px; }
+.hub .left { --d: 104px; display: flex; align-items: flex-end; color: var(--live); font-size: calc(var(--d) / .7 * var(--fit)); line-height: .74; font-variant-numeric: tabular-nums lining-nums; letter-spacing: 0; }
+.hub .left i { display: block; font-style: normal; height: .74em; text-shadow: 0 .008em 0 var(--live-side), 0 .016em 0 var(--live-side), 0 .024em 0 var(--live-side), 0 .032em 0 var(--live-side), 0 .04em 0 var(--live-side), 0 .048em 0 var(--live-side), 0 .056em 0 var(--live-side), 0 .064em 0 var(--live-side), .05em .12em .07em rgb(0 0 0 / .75); }
+.hub .left em { font: 700 calc(var(--d) * .34) / 1 var(--font-archivo), sans-serif; font-stretch: 112%; color: var(--paper); padding: 0 calc(var(--d) * .24) 0 calc(var(--d) * .12); margin-bottom: calc(var(--d) * -.055); }
+.hub .left em:last-child { padding-right: 0; }
+.hub .left i.press-in { animation: press-in .22s ease-in-out; }
+@keyframes press-in { 50% { filter: brightness(.28); transform: translateY(3px); } }
+.hub .when { grid-column: 2; grid-row: 2; padding: 20px var(--gutter) 34px 0; }
+.hub .run { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; color: var(--quiet); font-size: 15px; line-height: 1.4; margin-top: 10px; }
+.hub .run b { color: var(--paper); font-weight: 600; }
+.hub .run .plain { color: var(--paper); font: inherit; margin: -12px 0; }
+.hub .groove { position: relative; height: 12px; border-radius: 6px; background: #0A0A09; box-shadow: inset 0 2px 3px #000, 0 1px 0 var(--line); }
+.hub .groove span { position: absolute; right: 3px; top: 3px; bottom: 3px; width: calc(var(--w) - 3px); min-width: 6px; max-width: calc(100% - 6px); border-radius: 3px; background: var(--live-core); box-shadow: 0 0 12px 1px var(--live-glow); }
+
+/* two columns that run on their own: what needs you and the posts on the left, people and times on the right */
+.hub .grid { display: flow-root; border-top: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) 53.846% 0 / 1px 100% no-repeat; }
+.hub .grid > section { float: left; clear: left; width: 53.846%; padding: 26px var(--gutter) 34px; scroll-margin-top: 8px; }
+.hub .grid > #work, .hub .grid > #schedule { float: right; clear: right; width: 46.15%; }
+/* before it starts there is little to post, so the times stand under the posts */
+.hub .grid.early > #schedule { float: left; clear: left; width: 53.846%; }
+.hub .grid > #posts, .hub .grid > #schedule { border-top: 1px solid var(--line); }
+.hub .head { margin-bottom: 6px; } .hub .head .count { transform: translateY(-3px); }
+
+.hub .need { display: grid; grid-template-columns: 80px 1fr; gap: 4px 16px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.hub .need:last-child { border-bottom: 0; padding-bottom: 0; }
+.hub .need .switch { grid-row: span 2; margin-left: -8px; }
+.hub .need .q { font-size: 19px; line-height: 1.35; font-weight: 600; text-wrap: pretty; }
+.hub .need .q small, .hub .meta { display: block; font-size: 15px; font-weight: 400; color: var(--quiet); line-height: 1.4; }
+.hub .need .q small { margin-top: 3px; }
+.hub .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0 4px; }
+.hub .receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 48px; }
+.hub .receipt p { font-weight: 600; }
+.hub .plain { min-height: 44px; padding: 0 4px; background: none; border: 0; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--quiet); }
+@media (hover: hover) { .hub .plain:hover { text-decoration-color: currentColor; } }
+
+/* who is on what: the strip runs down the side, one outlet to a person */
+.hub #work { padding-right: 0; overflow-x: clip; }
+.hub .team { margin-top: 6px; }
+.hub .team li { position: relative; min-height: calc(86.5px * var(--s) + 20px); }
+.hub .team details { min-height: inherit; }
+.hub .team summary { position: static; display: block; list-style: none; padding: 14px calc(187px * var(--s) + 12px - var(--off, 0px)) 14px 0; min-height: inherit; }
+.hub summary::-webkit-details-marker { display: none; }
+.hub .team li:not(:last-of-type) details { border-bottom: 1px solid var(--line); }
+.hub .team .name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 19px; font-weight: 700; line-height: 1.3; }
+.hub .team .state { font-size: 15px; font-weight: 500; color: var(--quiet); }
+.hub .team li[data-state="blocked"] .state { color: var(--needs); font-weight: 650; }
+.hub .team .task { font-weight: 500; line-height: 1.35; }
+.hub .team .code { display: block; color: var(--quiet); overflow-wrap: anywhere; }
+.hub .team summary .pair { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 3px; }
+.hub .tally { font-size: 17px; margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; min-height: 44px; padding-right: 200px; }
+.hub .team.bare li { min-height: calc(84px * var(--s) + 4px); }
+.hub .team { position: relative; }
+.hub .outlet { position: absolute; z-index: 1; right: calc(var(--off, 0px) * -1); top: 0; bottom: 0; width: calc(187px * var(--s)); }
+.hub .more { padding: 0 calc(187px * var(--s) + 12px - var(--off, 0px)) 18px 0; }
+
+/* rows that open where they are */
+.hub .rows > li { border-bottom: 1px solid var(--line); }
+.hub .rows > li:last-child { border-bottom: 0; }
+.hub .rows summary, .hub .rows .flat { display: grid; grid-template-columns: 76px minmax(0, 1fr) 20px; gap: 0 14px; align-items: start; list-style: none; padding: 13px 0; min-height: 50px; }
+.hub .rows .at { font-variant-numeric: tabular-nums; color: var(--quiet); font-size: 15px; line-height: 1.7; }
+.hub .rows .by { font-weight: 700; }
+.hub .rows summary::after { content: ""; width: 9px; height: 9px; margin: 6px 4px 0 0; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .14s; justify-self: end; }
+.hub .rows details[open] summary::after { transform: rotate(225deg) translate(-3px, -3px); }
+@media (hover: hover) { .hub summary:hover .by, .hub summary:hover .task, .hub .rows summary:hover b { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; } }
+.hub .rows .more { padding: 0 24px 16px 90px; }
+.hub .rows .now b { color: var(--live); }
+.hub .rows b { font-weight: 650; }
+.hub .rows .flat.none { display: block; color: var(--quiet); }
+.hub .days summary { grid-template-columns: 104px minmax(0, 1fr) 20px; } .hub .days .more { padding-left: 118px; }
+.hub .rows > .new { animation: arrive .3s ease-out; } @keyframes arrive { from { opacity: 0; transform: translateY(-10px); } }
+.hub .clock.long { padding-top: 38px; }
+.hub .book summary { grid-template-columns: minmax(0, 1fr) 20px; font-weight: 650; }
+.hub .book .more { padding: 0 24px 16px 0; text-wrap: pretty; }
+.hub #handbook { padding: 26px var(--gutter) 34px; border-top: 1px solid var(--line); scroll-margin-top: 8px; }
+@media (min-width: 981px) { .hub .book { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 6px calc(var(--gutter) * -.5) 0; } .hub .book > li, .hub .book > li:last-child { border: 0; padding: 0 calc(var(--gutter) * .5); } .hub .book > li + li, .hub .book > li + li:last-child { border-left: 1px solid var(--line); } }
+.hub .note { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.hub .note label { flex-basis: 100%; font-size: 15px; font-weight: 600; margin-bottom: -4px; }
+.hub .field { width: 100%; min-height: 48px; padding: 11px 14px; border: 1px solid var(--field-line); border-radius: 3px; background: var(--field); color: var(--paper); font-size: 16px; }
+.hub .field:hover { border-color: var(--quiet); }
+.hub .note .field { flex: 1 1 180px; width: auto; min-width: 0; }
+.hub .said { margin-top: 10px; font-weight: 600; }
+
+/* ---------- from the design session's look at the built page ---------- */
+/* The wide cut. "wdth" 100 on .hub is inherited and beats font-stretch, so the width is said again here, on a line of its own. */
+.hub h1, .hub h2, .hub .left, .hub #event { font-weight: 780; font-variation-settings: "wdth" 112; }
+/* A time that names its day needs the wide column on a row that does not open too, also on a phone. */
+.hub .days .rows .flat { grid-template-columns: 104px minmax(0, 1fr) 20px; }
+@media (max-width: 760px) { .hub .days .rows .flat { grid-template-columns: 96px minmax(0, 1fr) 16px; } }
+/* A plain link or line that opens: as high to press as a plain key, its words in line with the text above, no triangle. */
+.hub a.plain, .hub summary.plain { display: inline-flex; align-items: center; margin-left: -4px; list-style: none; }
+.hub .book .more li + li { margin-top: 6px; }
+/* An answer's field takes the row, up to a width that still reads as one line. */
+.hub .acts .note { flex: 1 1 100%; max-width: 520px; margin-top: 2px; }
+/* The place for a key's answer is always there for a screen reader. While it is empty it takes no gap in the row. */
+.hub .acts > [role="status"]:empty, .hub .note > [role="status"]:empty { position: absolute; }
+.hub .acts > [role="status"], .hub .note > [role="status"] { flex-basis: 100%; }
+/* "No dates yet" is words only, so it starts at the edge, and its key keeps off the line above. */
+.hub .left em:first-child { padding-left: 0; }
+.hub .when .press { margin-top: 12px; }
+/* "Show all 5" and "Show older": once open, the rows read as one list. The label goes and the line between the rows comes back.
+   With the keyboard the label stays in sight while it has the focus, and the next stop is the first new row. */
+.hub #needs > details[open] > summary:not(:focus-visible), .hub #posts > details[open] > summary:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.hub #list:has(+ details[open]) > .need:last-child { border-bottom: 1px solid var(--line); padding-bottom: 18px; }
+.hub #feed:has(+ details[open]) > li:last-child { border-bottom: 1px solid var(--line); }
+/* The quiet line that says the board cannot save, between the heading and the list. */
+.hub #needs > .meta, .hub #needs > noscript > .meta { margin-top: 12px; }
+
+/* "As Ada" in the header: the line opens the list of people under it, over the page. */
+.hub .bar .who-us > span { position: relative; }
+.hub .bar .who-us summary { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; position: relative; }
+.hub .bar .who-us summary::before { content: ""; position: absolute; inset: -22px -12px -8px 0; }
+.hub .bar .who-us summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.hub .bar .who-us details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+.hub .bar .who-us .rows { position: absolute; z-index: 6; top: calc(100% + 10px); left: 0; width: max-content; min-width: 260px; max-width: min(420px, calc(100vw - 2 * var(--gutter))); max-height: min(420px, 70svh); overflow-y: auto; margin: 0; padding: 4px 0; background: var(--raise); border-radius: 3px; box-shadow: 0 14px 36px rgb(0 0 0 / .55), 0 0 0 1px var(--line); }
+.hub .bar .who-us .rows .plain { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 48px; padding: 12px 16px; text-align: left; text-decoration: none; }
+.hub .bar .who-us .rows .plain small { flex: 1; font-size: 15px; }
+.hub .bar .who-us .rows .plain span { margin-left: auto; font-size: 15px; color: var(--quiet); }
+@media (hover: hover) { .hub .bar .who-us .rows .plain:hover { background: var(--line); } }
+@media (max-width: 760px) { .hub .bar .who-us .rows { left: -46px; } }
+
+/* A key, a plain key and a field that cannot save. After the hover rules on purpose: before them a greyed key turns white under the mouse.
+   Not built from --field, or a key would look like something to type in. */
+.hub .press:disabled, .hub .press.dark:disabled { background: var(--raise); color: var(--quiet); box-shadow: inset 0 0 0 1px var(--line); transform: none; cursor: default; }
+.hub .plain:disabled { color: var(--quiet); text-decoration: none; cursor: default; }
+.hub .field:disabled, .hub .field:disabled:hover { background: none; border-color: var(--line); color: var(--quiet); }
+/* Without a script a key and a field do nothing, so they are not shown. */
+@media (scripting: none) {
+  /* !important: a key has a display of its own that would win. A link that looks like a key stays, it works. */
+  .hub button, .hub .note { display: none !important; }
+  /* Choosing a person needs a script too: "As Ada" stays as words that do not open, and a question nobody can answer is not asked.
+     A hidden line cannot take the focus, and its words are shown again. */
+  .hub .bar .who-us summary { visibility: hidden; pointer-events: none; }
+  .hub .bar .who-us summary small { visibility: visible; }
+  .hub .bar .who-us .rows, .hub .bar .who-us .nobody { display: none; }
+}
+
+@media (max-width: 1080px) and (min-width: 761px) { .hub .bar { flex-wrap: wrap; gap: 6px 24px; } .hub .bar nav { order: 3; width: 100%; margin-left: -12px; } }
+@media (max-width: 980px) { .hub .grid { background: none; } .hub .grid > section, .hub .grid > #work, .hub .grid > #schedule, .hub .grid.early > #schedule { float: none; width: auto; } .hub .grid > section + section { border-top: 1px solid var(--line); } }
+@media (max-width: 760px) {
+  .hub { padding-bottom: 58px; }
+  .hub h2 { font-size: 21px; }
+  .hub .bar { padding: 8px var(--gutter); gap: 12px; }
+  .hub .bar .who-us img { width: 34px; height: 34px; }
+  .hub .bar nav a:not(.keep) { display: none; }
+  .hub .bar nav a.keep { padding: 0 14px; border: 1px solid var(--field-line); }
+  .hub .tabs { position: fixed; z-index: 5; inset: auto 0 0; display: flex; justify-content: space-between; padding: 0 max(5px, calc((100vw - 344px) / 6)) env(safe-area-inset-bottom); background: var(--key); border-top: 1px solid var(--line); }
+  .hub .tabs a { min-width: 44px; min-height: 56px; justify-content: center; padding: 0 3px; font: 600 14px/1 var(--font-archivo), sans-serif; white-space: nowrap; }
+  .hub .tabs .count { min-width: 20px; height: 20px; margin-left: 5px; }
+  .hub .time { display: flex; flex-direction: column; }
+  .hub .clock { align-self: auto; padding: 14px var(--gutter) 0; } .hub .clock h1 { font-size: calc(21px * (.5 + .5 * var(--fit))); margin-bottom: 14px; }
+  .hub .left { --d: 72px; }
+  .hub .when { padding: 18px var(--gutter) 16px; }
+  .hub .run { font-size: 14px; margin-top: 8px; } .hub .tally { padding-right: 0; }
+  .hub .grid > section { padding: 18px var(--gutter) 24px; }
+  .hub .need { grid-template-columns: 70px 1fr; gap: 4px 12px; padding: 14px 0 18px; }
+  .hub .need .switch { width: 75px; height: 60px; grid-row: auto; }
+  .hub .need .q { font-size: 17px; }
+  .hub .acts { grid-column: 1 / -1; padding-top: 6px; }
+  .hub .acts .press { flex: 1 1 0; justify-content: center; }
+  .hub .rows summary, .hub .rows .flat { grid-template-columns: 64px minmax(0, 1fr) 16px; gap: 0 10px; }
+  .hub .rows .more, .hub .days .more { padding: 0 0 16px; } .hub .days summary { grid-template-columns: 96px minmax(0, 1fr) 16px; } .hub .clock.long { padding-top: 20px; }
+  .hub .rows .at { font-size: 14px; }
+  .hub .book summary { grid-template-columns: minmax(0, 1fr) 16px; }
+  .hub #handbook { padding: 18px var(--gutter) 24px; }
+}
+@media (prefers-reduced-motion: reduce) { html:has(.hub) { scroll-behavior: auto; } .hub *, .hub *::before, .hub *::after { animation-duration: .001s !important; transition-duration: .001s !important; } }
+
+/* The strip with no 3D: one drawn outlet to a row, in the look's own colors. Same place and size as the live strip,
+   so the live one can fade in over it. States: none, working, quiet, blocked, done (data-state on the row). */
+.hub.flat .outlet { background: none; visibility: visible; }
+.hub.flat .outlet .board { position: absolute; left: 6.7%; width: 50%; top: 0; bottom: 0; background: var(--body); }
+.hub.flat .team li:first-of-type .outlet .board { top: calc(18px * var(--s)); border-top-left-radius: calc(8px * var(--s)); border-top-right-radius: calc(8px * var(--s)); --cut: 18px; }
+.hub.flat .team li:last-of-type .outlet .board { bottom: auto; height: calc(86.5px * var(--s) + 20px - (5px + var(--cut, 0px)) * var(--s)); border-bottom-left-radius: calc(8px * var(--s)); border-bottom-right-radius: calc(8px * var(--s)); box-shadow: 0 calc(15px * var(--s)) 0 color-mix(in oklab, var(--body) 72%, #000); }
+.hub.flat .outlet svg { position: absolute; left: 0; top: 0; width: 100%; height: auto; overflow: visible; }
+.hub.flat .rocker { fill: #161513; } .hub.flat .lamp { fill: #45443C; }
+.hub.flat .face { fill: none; stroke: var(--body-line); stroke-width: 2; } .hub.flat .slots { fill: #0B0B0A; } .hub.flat .team li:not([data-state="none"]) .slots { display: none; }
+.hub.flat .plug path { fill: var(--cable); } .hub.flat .plug .shade { fill: none; stroke: rgb(0 0 0 / .3); stroke-width: 1.4; } .hub.flat .plug .cord { fill: none; stroke: var(--cable); stroke-width: 9; stroke-linecap: round; } .hub.flat .plug .rib { fill: none; stroke: rgb(0 0 0 / .28); stroke-width: 1.6; }
+.hub.flat [data-state="none"] .plug { display: none; }
+.hub.flat [data-state="working"] .lamp, .hub.flat [data-state="done"] .lamp { fill: var(--live-core); filter: drop-shadow(0 0 3px var(--live)); }
+.hub.flat [data-state="blocked"] .lamp { fill: #FF6A00; filter: drop-shadow(0 0 3px #FF6A00); }
+/* The small switch in "Needs you", drawn: orange asks, lit is settled, dark is off. */
+.hub.flat .switch { position: relative; background: none; animation: none !important; --lamp: #45443C; }
+.hub.flat .switch::before { content: ""; position: absolute; left: 10%; top: 17%; width: 76%; height: 62%; border-radius: 4px; background: var(--body); box-shadow: 0 4px 0 color-mix(in oklab, var(--body) 72%, #000); }
+.hub.flat .switch::after { content: ""; position: absolute; left: 21%; top: 30%; width: 54%; height: 36%; border-radius: 3px; background: linear-gradient(var(--lamp), var(--lamp)) 50% 50% / 56% 4px no-repeat, #161513; }
+.hub.flat .switch.needs { --lamp: #FF6A00; } .hub.flat .switch.on, .hub.flat .follow input:checked ~ .switch { --lamp: var(--live-core); }
+
+/* ---------- this page's own five rules, not in the design's stylesheets ---------- */
+/* The page's own color behind it, so nothing lighter shows past its edges. */
+html:has(.hub) { background: #1F1F1D; }
+/* The older pages mark a link's landing place with a flash; a tab press here must not set it off. */
+.hub :target { animation: none; }
+/* Two people on one file: a sentence in the color of what needs you, only the path in the code face. */
+.hub .team .same { color: var(--needs); }
+.hub .team .same .code { color: inherit; }
+/* Where a post came from, quiet beside the name. */
+.hub .rows .from { color: var(--quiet); font-weight: 400; }

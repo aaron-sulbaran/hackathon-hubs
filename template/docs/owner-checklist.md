@@ -14,6 +14,8 @@ Setup names the accounts it will use, asks about your event and team, then asks 
 
 One thing setup cannot do for you: a token for a teammate whose agent runs in the cloud (step 5). Setup prints a section with a prefilled token link for that; you make one token per such person and send it privately.
 
+Fill in the event: paste the prompt from docs/event-intake-prompt.md into your agent.
+
 Everything below is what setup does, step by step, for when you want to do it by hand or a step failed.
 
 ## By hand
