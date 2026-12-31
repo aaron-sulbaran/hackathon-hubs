@@ -312,36 +312,48 @@ function resolvePerson(value, { allowTeam = false } = {}) {
 
 // ---------- git plumbing ----------
 
-const LOCK_DIR = join(HUB_ROOT, '.git', 'hub-cli.lock');
 const LOCK_STALE_MS = 120000;
 const LOCK_WAIT_MS = 90000;
+
+/**
+ * The lock directory in the shared git dir, or null outside a git repo. Resolving it through
+ * git (instead of assuming HUB_ROOT/.git is a folder) keeps the lock working in a worktree,
+ * where .git is a file.
+ */
+function lockDir() {
+  const common = git(['rev-parse', '--git-common-dir']);
+  if (!common.ok || !common.out) return null;
+  return join(resolve(HUB_ROOT, common.out), 'hub-cli.lock');
+}
 
 /**
  * Serialize git writes between hub processes on this clone (several agents, one checkout).
  * @template T @param {() => T} work @returns {T}
  */
 export function withRepoLock(work) {
+  const lock = lockDir();
+  if (!lock) return work();
   const started = Date.now();
   let held = false;
   while (!held) {
     try {
-      mkdirSync(LOCK_DIR);
+      mkdirSync(lock);
       held = true;
     } catch (error) {
-      if (!existsSync(join(HUB_ROOT, '.git'))) return work();
+      if (error?.code !== 'EEXIST') throw error;
       try {
-        if (Date.now() - statSync(LOCK_DIR).mtimeMs > LOCK_STALE_MS) rmSync(LOCK_DIR, { recursive: true, force: true });
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
       } catch {
         // lock vanished between checks; try again
       }
-      if (Date.now() - started > LOCK_WAIT_MS) throw new UsageError('Another hub command has held the hub lock for 90s. If nothing else is running, delete .git/hub-cli.lock in the hub.');
+      if (Date.now() - started > LOCK_WAIT_MS) throw new UsageError(`Another hub command has held the hub lock for 90s. If nothing else is running, delete ${lock} in the hub.`);
       sleep(80 + Math.floor(Math.random() * 120));
     }
   }
   try {
     return work();
   } finally {
-    rmSync(LOCK_DIR, { recursive: true, force: true });
+    rmSync(lock, { recursive: true, force: true });
   }
 }
 
