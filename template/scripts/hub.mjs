@@ -876,14 +876,17 @@ export function runSync(options = {}) {
 
 /**
  * @param {{ quiet?: boolean, key?: string, now?: number }} options
- * @returns {{ text: string, ok: boolean }} text to show (empty when quiet and nothing changed);
- *   ok is false when local hub commits could not be shared
+ * @returns {{ text: string, ok: boolean, posts: boolean }} text to show (empty when quiet and nothing
+ *   changed); ok is false when local hub commits could not be shared; posts is true when the text
+ *   holds anything a teammate or their agent posted, and false when it holds only the tool's own words
  */
 export function syncReport(options = {}) {
   const key = options.key ?? 'cli';
   const now = options.now ?? Date.now();
   const warnings = [];
   const lines = [];
+  // True once a line holds something a teammate or their agent posted, not only the tool's own words.
+  let posts = false;
   /** @type {string[]} */
   const failures = [];
   const branch = currentBranch();
@@ -914,6 +917,7 @@ export function syncReport(options = {}) {
     }
     newEvents.sort((x, y) => (x.at < y.at ? -1 : 1));
     if (newEvents.length) {
+      posts = true;
       lines.push(`New on the hub (${newEvents.length} event${newEvents.length === 1 ? '' : 's'}):`);
       const byActor = new Map();
       for (const event of newEvents) {
@@ -930,6 +934,7 @@ export function syncReport(options = {}) {
     }
     const kbChanged = entries.filter(([, path]) => /^kb\/.+\.md$/.test(path));
     if (kbChanged.length) {
+      posts = true;
       const labels = kbChanged.slice(0, 8).map(([status, path]) => `${path.replace(/\.md$/, '')}${status === 'A' ? ' (new)' : status === 'D' ? ' (deleted)' : ''}`);
       lines.push(`KB pages changed: ${labels.join(', ')}${kbChanged.length > 8 ? ` and ${kbChanged.length - 8} more` : ''}. Read the ones that touch your work.`);
     }
@@ -942,6 +947,7 @@ export function syncReport(options = {}) {
     lines.push(`First sync from here. The hub has ${b.items.length} item(s), ${b.questions.filter((q) => q.status === 'open').length} open question(s), ${b.gates.length} gate(s). Run ${HUB} status for the board.`);
     const recent = b.activity.slice(0, 8).reverse();
     if (recent.length) {
+      posts = true;
       lines.push('Most recent on the hub:');
       for (const event of recent) lines.push(`  ${actorLabel(event)} ${describeEvent(event, b)} (${ago(event.at, now)})`);
     }
@@ -958,7 +964,7 @@ export function syncReport(options = {}) {
     });
   }
 
-  if (options.quiet && !changed && warnings.length === 0 && failures.length === 0) return { text: '', ok: true };
+  if (options.quiet && !changed && warnings.length === 0 && failures.length === 0) return { text: '', ok: true, posts: false };
 
   const forMe = me ? b.questions.filter((q) => q.status === 'open' && q.for === me) : [];
   const forTeam = b.questions.filter((q) => q.status === 'open' && q.for === 'team' && q.askedBy !== me);
@@ -978,6 +984,7 @@ export function syncReport(options = {}) {
     lines.push('Calls on record (object on the board if you disagree):');
     for (const d of newCalls.slice(0, 3)) lines.push(`  ${printed(d.id)} "${printed(d.title, 80)}" (from ${fromLabel(d.proposedBy, d.proposedVia)})`);
   }
+  posts = posts || forMe.length > 0 || forTeam.length > 0 || newCalls.length > 0;
   if (b.rejected.length) lines.push(`${b.rejected.length} event file(s) fail validation; see ${HUB} status --json (rejected).`);
   if (!me) lines.push(`Identity not set. Ask your person which teammate they are, then run: ${HUB} me <id>`);
   if (me) {
@@ -992,10 +999,10 @@ export function syncReport(options = {}) {
   const sha = head ? head.slice(0, 7) : 'no commits yet';
   if (failures.length) {
     const header = `Hub NOT synced (local state at ${sha}): ${failures.join('\n')}`;
-    return { text: withBoardNote([header, ...warnings, ...lines].join('\n')), ok: false };
+    return { text: withBoardNote([header, ...warnings, ...lines].join('\n')), ok: false, posts };
   }
   const header = `Hub synced at ${sha}.${changed ? '' : ' Nothing new since your last sync.'}`;
-  return { text: withBoardNote([header, ...warnings, ...lines].join('\n')), ok: true };
+  return { text: withBoardNote([header, ...warnings, ...lines].join('\n')), ok: true, posts };
 }
 
 
