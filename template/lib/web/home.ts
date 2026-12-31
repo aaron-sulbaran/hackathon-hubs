@@ -4,6 +4,7 @@ import { refTitle } from "./feed";
 import { dayKey, formatStamp, formatTime } from "./format";
 import { firstName, nameToPick } from "./people";
 import { personStates, type PersonStateName } from "./person-state";
+import { CLOCK_EVENT_TYPE } from "./pitch-clock";
 import { finalDeadline, hackingStart, upcoming, type AgendaEntry } from "./playbook";
 import { latestPulses, overlapsOf, type Overlap, type Pulse } from "./pulses";
 import type { Board, Decision, Gate, HubEvent, Item, KbPage, Person, Question, Submission, Via } from "./types";
@@ -711,10 +712,15 @@ function postOf(board: Board, event: HubEvent): HomePost {
   };
 }
 
+/** False for what nobody said: what setup wrote, and a press of the pitch clock, which a rehearsal makes every few seconds. */
+export function isPost(event: HubEvent): boolean {
+  return event.agent !== SETUP_AGENT && event.type !== CLOCK_EVENT_TYPE;
+}
+
 /** The newest posts, as many as `shown` asks for, and whether there are older ones. */
 export function homePosts(input: HomeInput, shown: number = POSTS_SHOWN): { posts: HomePost[]; older: boolean } {
   const { board } = input;
-  const posted = board.activity.filter((event) => event.agent !== SETUP_AGENT);
+  const posted = board.activity.filter(isPost);
   return { posts: posted.slice(0, shown).map((event) => postOf(board, event)), older: posted.length > shown };
 }
 

@@ -62,7 +62,13 @@ export default async function AllPostsPage({ searchParams }: PostsProps) {
           </p>
         ) : (
           <>
-            {writesOff !== null && <p className="meta cannot">{CANNOT_SAVE}</p>}
+            {writesOff !== null ? (
+              <p className="meta cannot">{CANNOT_SAVE}</p>
+            ) : (
+              <noscript>
+                <p className="meta cannot">{CANNOT_SAVE}</p>
+              </noscript>
+            )}
             <div className="grid">
               <Whose whose={page.whose} />
               <Days page={page} activity={board.activity} who={who} />

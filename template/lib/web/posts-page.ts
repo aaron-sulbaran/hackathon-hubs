@@ -1,6 +1,5 @@
-import { SETUP_AGENT } from "@/lib/hub/schema.mjs";
 import { dayKey, formatLongDay, formatStamp, formatTime } from "./format";
-import { cableAt, homePosts, NO_POSTS, type Cable, type HomeInput, type HomePost } from "./home";
+import { cableAt, homePosts, isPost, NO_POSTS, type Cable, type HomeInput, type HomePost } from "./home";
 import { nameToPick } from "./people";
 import type { HubEvent, Person } from "./types";
 
@@ -51,6 +50,7 @@ function postsHref(by: string | null, before?: string): string {
 }
 
 function counted(count: number): string {
+  if (count === 0) return "No posts yet.";
   return `${count} ${count === 1 ? "post" : "posts"}.`;
 }
 
@@ -65,10 +65,11 @@ function whoseEntries({ board, nowMs }: HomeInput, posted: HubEvent[], chosen: P
   const teammates = board.people.map((person, index) => {
     const own = posted.filter((event) => event.by === person.id);
     const newest = own[0];
+    const count = counted(own.length);
     return {
       id: person.id,
       name: nameToPick(person, board.people),
-      small: newest ? `${counted(own.length)} The last one ${whenPosted(Date.parse(newest.at), nowMs)}.` : "No posts yet.",
+      small: newest ? `${count} The last one ${whenPosted(Date.parse(newest.at), nowMs)}.` : count,
       href: postsHref(person.id),
       chosen: person.id === chosen?.id,
       cable: cableAt(index),
@@ -93,7 +94,7 @@ function byDay(posts: HomePost[], events: HubEvent[]): PostsDay[] {
 
 export function postsPage(input: HomeInput, query: PostsQuery = {}): PostsPage {
   const { board } = input;
-  const posted = board.activity.filter((event) => event.agent !== SETUP_AGENT);
+  const posted = board.activity.filter(isPost);
   const person = board.people.find((candidate) => candidate.id === query.by) ?? null;
   const name = person && nameToPick(person, board.people);
   const by = person?.id ?? null;
