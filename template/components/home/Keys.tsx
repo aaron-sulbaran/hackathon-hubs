@@ -109,9 +109,8 @@ function Key({ look, label, sending, off, onPress }: { look: "press" | "plain"; 
 function NotSaved({ failed, again, off }: { failed: boolean; again: () => void; off: boolean }) {
   return (
     <>
-      <p className="said" role="status" hidden={!failed}>
-        {failed ? "Not saved. Your words are still here." : null}
-      </p>
+      {/* The region is always there, so a screen reader announces the line when it arrives. */}
+      <div role="status">{failed && <p className="said">Not saved. Your words are still here.</p>}</div>
       {failed && (
         <button className="plain" type="button" disabled={off} onClick={again}>
           Try again

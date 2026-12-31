@@ -189,7 +189,26 @@ describe("the home page's markup", () => {
   it("knows who is on the device on the server, from a cookie the choice is saved in", () => {
     const server = `${read("app/(hub)/layout.tsx")}\n${read(PAGE)}`;
     expect(server).toContain("WHO_COOKIE");
-    expect(read("components/useWho.ts")).toMatch(/document\.cookie/);
+    const who = read("components/useWho.ts");
+    expect(who).toMatch(/document\.cookie/);
+    // The cookie belongs to this hub alone: a board under a base path does not hand it to the site beside it.
+    expect(who).toContain("APP_ROOT");
+    expect(who).not.toMatch(/path=\/[;`"']/);
+    // A value the browser holds can be anything; one that cannot be decoded is no choice, not a crash.
+    expect(who).toMatch(/try\s*\{[^}]*decodeURIComponent/);
+  });
+
+  it("is plain to a screen reader where a script changes it", () => {
+    // The line for a save that failed sits in a region that is always there, so its arrival is announced.
+    // (The line that stays after a press is different: it takes the focus when it speaks.)
+    const keys = read(`${PARTS}/Keys.tsx`);
+    const notSaved = keys.slice(keys.indexOf("function NotSaved"), keys.indexOf("\n}\n", keys.indexOf("function NotSaved")));
+    expect(notSaved).toMatch(/role=["']status["']/);
+    expect(notSaved).not.toMatch(/\bhidden=/);
+    // The big numerals carry a spoken label; a label needs a role to be read, also when the clock has stopped.
+    const clock = read(`${PARTS}/Clock.tsx`);
+    expect(clock).toMatch(/aria-label=\{clock\.label\}/);
+    expect(clock).not.toMatch(/role=\{clock\.timer \? ["']timer["'] : undefined\}/);
   });
 
   it("runs on the board's own clock, so a local folder can show any moment", () => {

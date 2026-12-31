@@ -16,7 +16,7 @@ export function Clock({ clock }: { clock: HomeClock }) {
         <h1 id="h-time" className={clock.titleHidden ? "sr" : undefined}>
           {clock.title}
         </h1>
-        <div className="left" id="left" role={clock.timer ? "timer" : undefined} aria-label={clock.label}>
+        <div className="left" id="left" role={clock.timer ? "timer" : "img"} aria-label={clock.label}>
           {clock.big.map((part, index) => (DIGITS_AND_COLONS.test(part) ? [...part].map((numeral, place) => <i key={`${index}-${place}`}>{numeral}</i>) : <em key={index}>{part}</em>))}
         </div>
       </div>
