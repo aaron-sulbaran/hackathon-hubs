@@ -270,6 +270,11 @@ test("the list of what setup does in your accounts holds only what will really h
     "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
   ]);
   assert.deepEqual(accountActions(planFacts({ ...finished, tokenFromEnv: true })), [], "a token that is already set is not saved again");
+  // A token for a board that is otherwise done: setup deploys again once it is saved, so the list says that too.
+  assert.deepEqual(accountActions(planFacts({ ...finished, tokensSet: false, tokenFromEnv: true })), [
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
+    "Vercel   deploys sample-hackathon-hub again",
+  ]);
   // The token is saved for a repo. With none on record and none made in this run (skipped, or left by hand), it is not saved.
   assert.deepEqual(accountActions(planFacts({ ...tools, invitesToSend: [], skipGithub: true, tokenFromEnv: true })), [
     "Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys",
@@ -587,6 +592,20 @@ const DECLINED = [
 ].join("\n");
 const NEEDS_YES = "Setup needs a yes before it creates anything. Show your person the list above, then run it again with --yes.";
 const LIST_HEADING = ACCOUNT_LIST.split("\n")[0];
+// A no that leaves out one thing: the token's own list, and the question of --deploy.
+const TOKEN_SKIPPED = "  Skipped. Any time later: ./hub setup --tokens";
+const NOT_DEPLOYED = "  Nothing was deployed. When you are ready: ./hub setup --deploy";
+// The token step on a hub that has no board made from this folder.
+const NEEDS_THE_BOARD = "  Needs the board first. Run ./hub setup: it makes the board, then asks for the token.";
+// An origin setup cannot place on GitHub: the push line names git and the address, two lines stand under the
+// list (or in its place), the board and token steps wait, and the last step says what the team still needs.
+const GIT_PUSHES = "    Git      pushes this folder to ";
+const NO_REPO_KNOWN = [
+  "  No invites and no board yet: setup can't tell which GitHub repo this is.",
+  "  If it is on GitHub, run ./hub setup again with --repo {owner}/{repo}.",
+];
+const NEEDS_THE_REPO = "  Skipped: it needs the GitHub repo first.";
+const NOT_YET = "  Not yet. Your team needs the GitHub repo first: ./hub setup --repo {owner}/{repo}";
 
 // The list as setup prints it: the heading, then each line four spaces in.
 function accountList(...lines) {
@@ -614,6 +633,39 @@ function assertNeedsYes(run, list) {
 // The commit on the remote's main, or "" when nothing was ever pushed there.
 function pushedMain(box, remote = box.bare) {
   return gitOut(box, ["--git-dir", remote, "rev-parse", "-q", "--verify", "refs/heads/main"]);
+}
+
+// The first lines a run printed under its list, blank ones left out.
+function underTheList(output, count) {
+  const lines = output.split("\n");
+  let at = lines.indexOf(LIST_HEADING) + 1;
+  while (at < lines.length && lines[at].startsWith("    ")) at += 1;
+  return lines.slice(at).filter((line) => line.trim() !== "").slice(0, count);
+}
+
+// The lines a run printed under one step's heading, blank ones left out.
+function stepLines(output, number) {
+  const lines = output.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`[${number}/9] `));
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^\[\d\/9\] /.test(line));
+  return (end < 0 ? rest : rest.slice(0, end)).filter((line) => line.trim() !== "");
+}
+
+// A local bare repo whose path ends like a GitHub URL, so setup reads owner/name from an origin that points
+// at it exactly as it would from https://github.com/<owner>/<name>.git, and every push stays on this machine.
+function githubLikeRemote(box, owner, name) {
+  const remote = join(box.root, "github.com", owner, `${name}.git`);
+  mkdirSync(dirname(remote), { recursive: true });
+  spawnSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+  return remote;
+}
+
+// What the by-hand steps tell a person to do once their repo exists.
+function pushByHand(box, remote) {
+  spawnSync("git", ["remote", "add", "origin", remote], { cwd: box.hubDir, env: box.env });
+  assert.equal(spawnSync("git", ["push", "-q", "-u", "origin", "main"], { cwd: box.hubDir, env: box.env }).status, 0);
 }
 
 const PEOPLE = [
@@ -842,6 +894,17 @@ test("a no creates nothing, says so, and exits 4; the answers are kept for the n
   const yes = await runSetup(box, TERMINAL_ARGS, {}, "y\n");
   assert.equal(yes.code, 0, `${yes.stdout}\n${yes.stderr}`);
   assert.match(yes.stdout, /Board check passed/);
+
+  // A no to --deploy on the hub that is now finished. Nothing was asked in that run, so no answers were saved,
+  // and the command to come back with is the one that was run: the no gets a line of its own, and exit 4 too.
+  const callsBefore = calls(box).length;
+  const undeployed = await runSetup(box, ["--deploy"], {}, "n\n");
+  assert.equal(accountListOf(undeployed.stdout), accountList("Vercel   deploys sample-hackathon-hub again"));
+  const [asked, answered] = undeployed.stdout.split("\n").filter((line) => line.trim() !== "").slice(-2);
+  assert.ok(asked.startsWith(`  ${QUESTION}`) && answered === NOT_DEPLOYED, undeployed.stdout);
+  assert.ok(!undeployed.stdout.includes("Nothing was created") && !undeployed.stdout.includes("Your answers are saved"), undeployed.stdout);
+  assert.equal(undeployed.code, 4, undeployed.stderr);
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
 });
 
 test("with no terminal and no --yes, setup shows the list, stops before it creates anything, and asks for --yes", async () => {
@@ -996,6 +1059,111 @@ test("an origin that is not on GitHub is named by its address, without the crede
   for (const secret of ["not-a-real-password-0001", "deploy-bot"]) {
     assert.ok(!`${dry.stdout}${dry.stderr}`.includes(secret), `${secret} reached the output`);
   }
+
+  // A query string can carry a token as well, so it is left out with the name and the password. And setup
+  // cannot tell which GitHub repo any of these three is, if one at all, so the line starts "Git", not "GitHub".
+  spawnSync("git", ["remote", "set-url", "origin", "https://deploy-bot:not-a-real-password-0001@example.com/ada/hub.git?token=not-a-real-token-0002"], { cwd: box.hubDir, env: box.env });
+  const queried = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
+  assert.equal(queried.code, 0, queried.stderr);
+  assert.deepEqual(
+    [pushLine(run.stdout), pushLine(dry.stdout), pushLine(queried.stdout)],
+    [`${GIT_PUSHES}${box.bare}`, `${GIT_PUSHES}http://127.0.0.1:9/team/hub.git`, `${GIT_PUSHES}https://example.com/ada/hub.git`],
+  );
+  for (const secret of ["not-a-real-token-0002", "not-a-real-password-0001", "deploy-bot"]) {
+    assert.ok(!`${queried.stdout}${queried.stderr}`.includes(secret), `${secret} reached the output`);
+  }
+});
+
+// Stands in for ssh, so an origin under an SSH host name stays on this machine: whatever host git names, it
+// runs the git command it was handed (upload-pack or receive-pack) on the folders under FAKE_SSH_ROOT.
+const FAKE_SSH = ["#!/bin/sh", "for last; do :; done", 'cd "$FAKE_SSH_ROOT" && eval "exec git ${last#git-}"', ""].join("\n");
+
+test("when setup cannot tell which GitHub repo origin is, it pushes there and does nothing else, and says how to name the repo", async () => {
+  const box = makeSandbox();
+  // The hub is on GitHub under an SSH host name of the person's own, so origin does not read github.com/owner/name.
+  const address = "git@github.com-work:ada/hub.git";
+  const served = join(box.root, "ssh", "ada", "hub.git");
+  mkdirSync(dirname(served), { recursive: true });
+  spawnSync("git", ["init", "-q", "--bare", "-b", "main", served]);
+  writeFileSync(join(box.root, "bin", "ssh"), FAKE_SSH);
+  chmodSync(join(box.root, "bin", "ssh"), 0o755);
+  box.env.FAKE_SSH_ROOT = join(box.root, "ssh");
+  // This hub gets no board here. Should a run deploy one anyway, the stand-in deploy fails, so nothing goes looking for it.
+  box.env.FAKE_DEPLOY_MODE = "fail";
+  const first = await runSetup(box, ["--yes", "--timezone", "UTC", "--name", "Winter Build", ...PEOPLE, "--skip-github", "--skip-vercel"]);
+  assert.equal(first.code, 0, first.stderr);
+  pushByHand(box, address);
+  assert.equal(pushedMain(box, served), gitOut(box, ["rev-parse", "HEAD"]));
+  // gh and vercel are logged in, and two teammates have GitHub names. Something to push: a commit made by hand.
+  const commitByHand = () => spawnSync("git", ["-c", "user.name=Ada Example", "-c", "user.email=1+ada@users.noreply.github.com", "commit", "-q", "--allow-empty", "-m", "A note"], { cwd: box.hubDir, env: box.env });
+  commitByHand();
+  const callsBefore = calls(box).length;
+
+  // The list has one line, for the push, and under it the two lines that say why there is nothing else and
+  // what to do about it. The address keeps its host and path; a user name in front of them is not needed.
+  const assertOnlyThePush = (output) => {
+    const listed = accountListOf(output).split("\n").slice(1);
+    assert.equal(listed.length, 1, `the list was:\n${listed.join("\n")}`);
+    assert.ok(listed[0].startsWith(GIT_PUSHES) && listed[0].endsWith("github.com-work:ada/hub.git"), `the push line was ${JSON.stringify(listed[0])}`);
+    assert.deepEqual(underTheList(output, 2), NO_REPO_KNOWN);
+  };
+  // After the push the run goes on to its end: the board and the token wait for the repo, the token step asks
+  // nothing, and the last step says what the team still needs, with no address of a repo or a board that is not there.
+  const assertTheRestWaits = (run) => {
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    assert.ok(!run.stderr.includes("was not on the list"), run.stderr);
+    assert.deepEqual([7, 8, 9].map((step) => stepLines(run.stdout, step)), [[NEEDS_THE_REPO], [NEEDS_THE_REPO], [NOT_YET]]);
+    assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
+  };
+
+  // The plan says the same: the push, the two lines, and a board step that waits for the repo.
+  const dry = await runSetup(box, ["--yes", "--dry-run"]);
+  assert.equal(dry.code, 0, dry.stderr);
+  assertOnlyThePush(dry.stdout);
+  const boardStep = dry.stdout.split("\n").find((line) => line.includes("Board on Vercel")) ?? "";
+  assert.ok(boardStep.includes("needs the GitHub repo first"), `the plan's board step was ${JSON.stringify(boardStep)}`);
+
+  // A typed yes: the two lines come before the question, and the yes is a yes to the push, so the push happens.
+  let pushedBefore = pushedMain(box, served);
+  const typed = await runSetup(box, [], {}, "y\n");
+  assertOnlyThePush(typed.stdout);
+  assert.ok((underTheList(typed.stdout, 3)[2] ?? "").startsWith(`  ${QUESTION}`), typed.stdout);
+  assert.equal(typed.stdout.split(QUESTION).length - 1, 1, "the question was asked more than once");
+  assertTheRestWaits(typed);
+  assert.notEqual(pushedMain(box, served), pushedBefore);
+  assert.equal(pushedMain(box, served), gitOut(box, ["rev-parse", "HEAD"]));
+
+  // The same with --yes.
+  commitByHand();
+  pushedBefore = pushedMain(box, served);
+  const run = await runSetup(box, ["--yes"]);
+  assertOnlyThePush(run.stdout);
+  assertTheRestWaits(run);
+  assert.notEqual(pushedMain(box, served), pushedBefore);
+  assert.equal(pushedMain(box, served), gitOut(box, ["rev-parse", "HEAD"]));
+
+  // With nothing to push there is no list and no question. The two lines stand where the list would, before
+  // the first step that leaves this folder, and the run goes on as above. The plan shows them as well.
+  const quiet = await runSetup(box, []);
+  assert.ok(!quiet.stdout.includes(LIST_HEADING) && !quiet.stdout.includes(QUESTION), quiet.stdout);
+  const twoLines = quiet.stdout.indexOf(NO_REPO_KNOWN.join("\n"));
+  assert.ok(quiet.stdout.indexOf("[5/9]") < twoLines && twoLines < quiet.stdout.indexOf("[6/9]"), quiet.stdout);
+  assertTheRestWaits(quiet);
+  const quietDry = await runSetup(box, ["--yes", "--dry-run"]);
+  assert.equal(quietDry.code, 0, quietDry.stderr);
+  assert.ok(!quietDry.stdout.includes(LIST_HEADING) && quietDry.stdout.includes(NO_REPO_KNOWN.join("\n")), quietDry.stdout);
+
+  // Told which repo it is, setup treats the hub like any other on GitHub, and leaves origin as it is.
+  const named = await runSetup(box, ["--yes", "--repo", "ada/hub", "--skip-vercel"]);
+  assert.equal(named.code, 0, `${named.stdout}\n${named.stderr}`);
+  assert.equal(accountListOf(named.stdout), accountList("GitHub   pushes this folder to ada/hub", "         invites grace-gh, linus-gh (GitHub emails them)"));
+  assert.ok(!named.stdout.includes(NO_REPO_KNOWN[0]), named.stdout);
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)).map((call) => call.args.slice(0, 4).join(" ")), [
+    "api -X PUT repos/ada/hub/collaborators/grace-gh",
+    "api -X PUT repos/ada/hub/collaborators/linus-gh",
+  ]);
+  assert.equal(gitOut(box, ["remote", "get-url", "origin"]), address);
+  assert.equal(pushedMain(box, served), gitOut(box, ["rev-parse", "HEAD"]));
 });
 
 test("a folder that still names an old repo: the list names everyone the new repo will invite", async () => {
@@ -1043,6 +1211,119 @@ test("for the same flags on the same folder, the dry run lists what the real run
     ["a changed event detail", accountList("GitHub   pushes this folder to ada-gh/sample-hackathon-hub")],
   ]);
   assert.deepEqual(compared.map(({ what, dryRun }) => [what, dryRun]), compared.map(({ what, realRun }) => [what, realRun]));
+});
+
+// Which of the stand-in tools are on PATH for the next run.
+function setTools(box, present) {
+  for (const tool of ["gh", "vercel"]) {
+    const path = join(box.root, "bin", tool);
+    rmSync(path, { force: true });
+    if (!present.includes(tool)) continue;
+    writeFileSync(path, FAKE_TOOL);
+    chmodSync(path, 0o755);
+  }
+}
+
+// The rule under the cases above, walked over a table of hubs: what a --yes run does in the accounts and what
+// its list says are the same things, and its dry run shows that same list. What the run did is read from the
+// stand-in gh and vercel, which record every call that changes something, and from origin's main, which moves
+// when the folder is pushed.
+test("whatever a run does in an account is on its list and in its dry run, and nothing listed is left undone", async () => {
+  const exported = { HUB_TOKEN: "github_pat_ONE_example_value_0001" };
+  const tokenLine = "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub";
+  const both = ["gh", "vercel"];
+  // earlier: a run made first, with these tools on PATH (FULL_ARGS plus its flags). byHand: the person then
+  // makes the repo by hand. tools and flags: the run that is judged (FULL_ARGS unless flags are given).
+  // token: HUB_TOKEN is exported for "both" runs or only "now", for the judged one. list: the whole list, where
+  // a case above does not already pin it.
+  const rows = [
+    { what: "a first run", tools: both },
+    { what: "a first run, the token exported", tools: both, token: "now" },
+    { what: "a first run without vercel, the token exported", tools: ["gh"], token: "now" },
+    { what: "a first run without gh, the token exported", tools: ["vercel"], token: "now" },
+    { what: "a first run with neither tool", tools: [], list: "" },
+    { what: "a rerun that changes nothing", earlier: { tools: both }, tools: both, list: "" },
+    { what: "that rerun, the token exported since", earlier: { tools: both }, tools: both, token: "now", list: accountList(tokenLine, "Vercel   deploys sample-hackathon-hub again") },
+    { what: "that rerun, the token exported both times", earlier: { tools: both }, tools: both, token: "both", list: "" },
+    { what: "by hand first, the repo made by hand, then both tools", earlier: { tools: [] }, byHand: true, tools: both, token: "now" },
+    { what: "the board first, the repo made by hand, then gh", earlier: { tools: ["vercel"] }, byHand: true, tools: both },
+    { what: "the board first, then gh", earlier: { tools: ["vercel"] }, tools: both, token: "now" },
+    { what: "the repo first, then vercel", earlier: { tools: ["gh"] }, tools: both },
+    { what: "--tokens with no board yet", earlier: { tools: both, flags: ["--skip-vercel"] }, tools: both, flags: ["--tokens", "--yes"], token: "now", list: "" },
+    {
+      what: "--tokens with no board yet and an existing Vercel project, named on purpose",
+      earlier: { tools: both, flags: ["--skip-vercel"] }, existingProject: "last-years-hub",
+      tools: both, flags: ["--tokens", "--yes", "--vercel-project", "last-years-hub"], token: "now", list: "",
+    },
+    { what: "--tokens --deploy on a finished hub", earlier: { tools: both }, tools: both, flags: ["--tokens", "--deploy", "--yes"], token: "now" },
+    { what: "--tokens, the repo made by hand and not recorded yet", earlier: { tools: ["vercel"] }, byHand: true, tools: both, flags: ["--tokens", "--yes"], token: "now", list: "" },
+  ];
+
+  const judge = async (row) => {
+    const box = makeSandbox();
+    const board = await startBoard(box);
+    try {
+      const remote = githubLikeRemote(box, "ada-gh", "sample-hackathon-hub");
+      box.env.FAKE_BARE = remote;
+      if (row.existingProject) writeFileSync(box.env.FAKE_STATE, JSON.stringify({ projects: [row.existingProject] }));
+      if (row.earlier) {
+        setTools(box, row.earlier.tools);
+        const earlier = await runSetup(box, [...FULL_ARGS, ...(row.earlier.flags ?? [])], row.token === "both" ? exported : {});
+        if (earlier.code !== 0) return [{ row: row.what, differences: [`the earlier run ended with exit code ${earlier.code}`], said: earlier.stderr }];
+        if (row.byHand) pushByHand(box, remote);
+      }
+      setTools(box, row.tools);
+      const flags = row.flags ?? FULL_ARGS;
+      const env = row.token ? exported : {};
+      // The dry run first: it changes nothing, so the run after it starts from the same hub.
+      const dry = await runSetup(box, [...flags, "--dry-run"], env);
+      const callsBefore = calls(box).length;
+      const mainBefore = pushedMain(box, remote);
+      const run = await runSetup(box, flags, env);
+      const did = accountCalls(calls(box).slice(callsBefore)).map((call) => `${call.tool} ${call.args.slice(0, 4).join(" ")}`);
+      const list = accountListOf(run.stdout).split("\n").slice(1).map((line) => line.slice(4));
+      const says = (pattern) => list.some((line) => pattern.test(line));
+      const done = (pattern) => did.some((call) => pattern.test(call));
+      const invitesListed = (list.map((line) => /invites (.+) \(GitHub emails them\)$/.exec(line)?.[1]).find(Boolean) ?? "").split(", ").filter(Boolean).sort();
+      const invitesSent = did.map((call) => /^gh api -X PUT repos\/\S+\/collaborators\/(\S+)/.exec(call)?.[1]).filter(Boolean).sort();
+      // HUB_REPO has no words of its own on the list: the deploy that follows it stands for both.
+      const pairs = [
+        ["creates the repo", says(/creates the private repo /), done(/^gh repo create /)],
+        ["pushes this folder", says(/pushes this folder to /), pushedMain(box, remote) !== mainBefore],
+        ["creates the Vercel project", says(/^Vercel   creates the project /), done(/^vercel project create /)],
+        ["takes over an existing Vercel project", says(/your existing project /), done(/^vercel link /) && !done(/^vercel project create /)],
+        ["sets the key", says(/\bkey\b/), done(/^vercel env add HUB_KEY /)],
+        ["deploys", says(/^Vercel .*\bdeploys\b/), done(/^vercel deploy /)],
+        ["saves the token", says(/saves the GitHub tokens? from /), done(/^vercel env add HUB_(READ|WRITE)_TOKEN /)],
+      ];
+      const differences = [];
+      if (run.code !== 0) differences.push(`ended with exit code ${run.code}: ${run.stderr.trim().split("\n")[0]}`);
+      for (const [what, listed, happened] of pairs) {
+        if (happened && !listed) differences.push(`${what}: done, and not on the list`);
+        if (listed && !happened) differences.push(`${what}: on the list, and not done`);
+      }
+      if (invitesListed.join() !== invitesSent.join()) differences.push(`invites: the list names [${invitesListed.join(", ")}], the run invited [${invitesSent.join(", ")}]`);
+      if (row.list !== undefined && accountListOf(run.stdout) !== row.list) differences.push("the list is not the one this row names");
+      const dryList = accountListOf(dry.stdout).split("\n").slice(1).map((line) => line.slice(4));
+      if (dryList.join("\n") !== list.join("\n")) differences.push(`the dry run lists something else: ${JSON.stringify(dryList)}`);
+      return differences.length ? [{ row: row.what, differences, list, did }] : [];
+    } finally {
+      await board.close();
+      rmSync(box.root, { recursive: true, force: true });
+    }
+  };
+
+  // Four hubs at a time. Each has its own folder, its own stand-in tools and its own board.
+  const found = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (next < rows.length) {
+      const at = next;
+      next += 1;
+      found[at] = await judge(rows[at]);
+    }
+  }));
+  assert.deepEqual(found.flat(), []);
 });
 
 test("when gh is logged in after the board went live, one yes covers the repo, HUB_REPO and the redeploy", async (t) => {
@@ -1517,6 +1798,14 @@ test("--tokens sets one token as both board variables, through stdin only", asyn
   assertNeedsYes(unasked, tokenList);
   assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), [], "the token was saved without a yes");
   assert.ok(!unasked.stdout.includes(token) && !unasked.stderr.includes(token));
+  // A typed no leaves the token off the board. The run says that in the words it has for a token step left out,
+  // not that nothing was created or invited, and ends as every run does that a no ends.
+  const refused = await runSetup(box, ["--tokens"], { HUB_TOKEN: token }, "n\n");
+  assert.equal(accountListOf(refused.stdout), tokenList);
+  assert.equal(stepLines(refused.stdout, 8).at(-1), TOKEN_SKIPPED, refused.stdout);
+  assert.ok(!refused.stdout.includes("Nothing was created and nobody was invited"), refused.stdout);
+  assert.equal(refused.code, 4, refused.stderr);
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
   const result = await runSetup(box, ["--tokens", "--yes"], { HUB_TOKEN: token });
   assert.equal(result.code, 0, result.stderr);
   // --yes asks nothing, but says what it is about to do before the first variable is set.
@@ -1531,6 +1820,20 @@ test("--tokens sets one token as both board variables, through stdin only", asyn
   assert.ok(list.every((call) => !call.args.join(" ").includes(token)));
   assert.ok(!result.stdout.includes(token) && !result.stderr.includes(token));
   assert.match(result.stdout, /Board check passed/);
+
+  // --deploy next to --tokens takes nothing away: the token is saved and the board deployed again, and the list
+  // says both, with --yes, with a typed yes, and in the dry run.
+  for (const [flags, typed] of [[["--tokens", "--deploy", "--yes"], ""], [["--tokens", "--deploy"], "y\n"]]) {
+    const from = calls(box).length;
+    const both = await runSetup(box, flags, { HUB_TOKEN: token }, typed);
+    assert.equal(both.code, 0, `${flags.join(" ")}:\n${both.stdout}\n${both.stderr}`);
+    assert.equal(accountListOf(both.stdout), tokenList, flags.join(" "));
+    assert.deepEqual(accountCalls(calls(box).slice(from)).map((call) => call.args.slice(0, 3).join(" ")), ["env add HUB_READ_TOKEN", "env add HUB_WRITE_TOKEN", "deploy --prod --yes"]);
+    assert.ok(!`${both.stdout}${both.stderr}`.includes(token));
+  }
+  const dryBoth = await runSetup(box, ["--tokens", "--deploy", "--yes", "--dry-run"], { HUB_TOKEN: token });
+  assert.equal(dryBoth.code, 0, dryBoth.stderr);
+  assert.equal(accountListOf(dryBoth.stdout), tokenList);
 });
 
 test("--tokens --yes without the token in the environment stops and names the variable", async (t) => {
@@ -1576,28 +1879,77 @@ test("--separate-tokens reads a read token and a write token", async (t) => {
   }
 });
 
-test("--tokens on a hub with no Vercel project yet lists the project it creates, in the dry run too", async (t) => {
+test("--tokens never puts a token on a project whose old key would still open the board", async (t) => {
   const box = makeSandbox();
   const board = await startBoard(box);
   t.after(board.close);
+  assert.equal((await runSetup(box, [...FULL_ARGS, "--skip-vercel"])).code, 0);
+  const state = () => JSON.parse(readFileSync(box.env.FAKE_STATE, "utf8"));
+  // Last year's project is still on Vercel, with last year's key. This folder has made no board yet.
+  writeFileSync(box.env.FAKE_STATE, JSON.stringify({ ...state(), projects: ["sample-hackathon-hub"], env: { HUB_KEY: "old-key-from-last-year" } }));
+  const named = ["--vercel-project", "sample-hackathon-hub"];
+  const callsBefore = calls(box).length;
+  // The token step stops: it is the board step that gives a project a new key, and that has not run here.
+  const tokens = await runSetup(box, ["--tokens", "--yes", ...named], { HUB_TOKEN: "github_pat_ONE_example_value_0001" });
+  assert.deepEqual(stepLines(tokens.stdout, 8), [NEEDS_THE_BOARD], `${tokens.stdout}\n${tokens.stderr}`);
+  assert.equal(tokens.code, 0, tokens.stderr);
+  assert.ok(!tokens.stdout.includes(LIST_HEADING) && !tokens.stdout.includes(QUESTION), tokens.stdout);
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), [], "the token step linked, wrote or deployed on a project that still has its old key");
+  assert.deepEqual(state().env, { HUB_KEY: "old-key-from-last-year" });
+  const full = await runSetup(box, [...FULL_ARGS, ...named]);
+  assert.equal(full.code, 0, full.stderr);
+  // Whatever order the owner ran them in: once the hub's board is up, last year's link is dead.
+  assert.notEqual(state().env.HUB_KEY, "old-key-from-last-year");
+});
+
+test("--tokens on a hub with no board from this folder stops there and does nothing on Vercel, in the dry run too", async () => {
+  const box = makeSandbox();
+  // No board is made here. Should a run deploy one anyway, the stand-in deploy fails, so nothing goes looking for it.
+  box.env.FAKE_DEPLOY_MODE = "fail";
   // The first run left the board for later, so the hub has its repo and no Vercel project.
   assert.equal((await runSetup(box, [...FULL_ARGS, "--skip-vercel"])).code, 0);
   const callsBefore = calls(box).length;
   const token = "github_pat_ONE_example_value_0001";
+  // A token goes on a board that setup made and gave its own key. Without one the token step stops, as it does
+  // without a repo: one line, no list and no question, with --yes and without, and nothing done on Vercel.
+  for (const flags of [["--tokens", "--yes"], ["--tokens"]]) {
+    const run = await runSetup(box, flags, { HUB_TOKEN: token });
+    assert.deepEqual(stepLines(run.stdout, 8), [NEEDS_THE_BOARD], `${flags.join(" ")}:\n${run.stdout}\n${run.stderr}`);
+    assert.equal(run.code, 0, `${flags.join(" ")}: ${run.stderr}`);
+    assert.ok(!run.stdout.includes(LIST_HEADING) && !run.stdout.includes(QUESTION), run.stdout);
+    assert.ok(!`${run.stdout}${run.stderr}`.includes(token));
+  }
+  // The plan says the same, in its own words, and lists nothing.
   const dry = await runSetup(box, ["--tokens", "--yes", "--dry-run"], { HUB_TOKEN: token });
   assert.equal(dry.code, 0, dry.stderr);
+  assert.equal(accountListOf(dry.stdout), "");
+  const tokenStep = dry.stdout.split("\n").find((line) => line.includes("Live mode token")) ?? "";
+  assert.ok(tokenStep.includes("needs the board first"), `the plan's token step was ${JSON.stringify(tokenStep)}`);
+  assert.ok(!`${dry.stdout}${dry.stderr}`.includes(token));
   assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
+});
+
+test("--tokens before setup has recorded a repo made by hand: the dry run says what the run says, and lists nothing", async () => {
+  const box = makeSandbox();
+  // The first run left the repo and the board for later. The person then made the repo by hand and has not
+  // run setup again, so origin is on GitHub and hub.repo is still empty.
+  assert.equal((await runSetup(box, [...FULL_ARGS, "--skip-github", "--skip-vercel"])).code, 0);
+  pushByHand(box, githubLikeRemote(box, "ada-gh", "sample-hackathon-hub"));
+  assert.equal(JSON.parse(readFileSync(join(box.hubDir, "hub.config.json"), "utf8")).hub.repo, "");
+  const callsBefore = calls(box).length;
+  const token = "github_pat_ONE_example_value_0001";
+  // The token step works on the repo setup has recorded, so the run says what is missing and does nothing.
   const run = await runSetup(box, ["--tokens", "--yes"], { HUB_TOKEN: token });
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
-  assert.ok(accountCalls(calls(box).slice(callsBefore)).some((call) => call.args.slice(0, 3).join(" ") === "project create sample-hackathon-hub"));
-
-  // The run creates a project, so its list has a line that says so, shown before the project is created.
-  const listed = accountListOf(run.stdout).split("\n");
-  assert.ok(listed.some((line) => line.startsWith("    Vercel   creates the project sample-hackathon-hub in tester-team")), `no line names the project this run created:\n${listed.join("\n")}`);
-  assert.ok(listed.includes("    Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub"), listed.join("\n"));
-  assert.ok(run.stdout.indexOf(LIST_HEADING) < run.stdout.indexOf("Creating the Vercel project"), "the list comes before the project is created");
-  assert.equal(accountListOf(dry.stdout), accountListOf(run.stdout));
-  assert.ok(!`${dry.stdout}${dry.stderr}${run.stdout}${run.stderr}`.includes(token));
+  assert.match(run.stdout, /Needs the GitHub repo first\. Finish step 6, then \.\/hub setup --tokens/);
+  assert.equal(accountListOf(run.stdout), "");
+  // Its dry run says the same, in the plan's words for it, and lists nothing either.
+  const dry = await runSetup(box, ["--tokens", "--yes", "--dry-run"], { HUB_TOKEN: token });
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.equal(accountListOf(dry.stdout), "", "the dry run lists what the run does not do");
+  const tokenStep = dry.stdout.split("\n").find((line) => line.includes("Live mode token")) ?? "";
+  assert.ok(tokenStep.includes("needs the GitHub repo first"), `the plan's token step was ${JSON.stringify(tokenStep)}`);
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
 });
 
 test("a token from the environment in a run without --yes gets a list of its own before it is saved", async (t) => {
@@ -1626,6 +1978,14 @@ test("a token from the environment in a run without --yes gets a list of its own
   assert.equal(deploys(), 1);
   assert.ok(!said.includes(token));
 
+  // A run with nothing else left to do, and a no to the token's list: the token stays off the board, and the
+  // run says so in the words it has for a token step left out.
+  const declined = await runSetup(box, args, { HUB_TOKEN: token }, "y\nn\n");
+  assert.equal(stepLines(declined.stdout, 8).at(-1), TOKEN_SKIPPED, declined.stdout);
+  assert.ok(!declined.stdout.includes("Nothing was created and nobody was invited"), declined.stdout);
+  assert.deepEqual(tokenAdds().map((call) => call.args[2]), []);
+  assert.equal(deploys(), 1);
+
   // The next run has nothing else left to do, so its two answers go to "Set it up now?" and to the token's list.
   const second = await runSetup(box, args, { HUB_TOKEN: token }, "y\ny\n");
   assert.equal(second.code, 0, `${second.stdout}\n${second.stderr}`);
@@ -1636,6 +1996,44 @@ test("a token from the environment in a run without --yes gets a list of its own
   assert.equal(deploys(), 2);
   assert.match(second.stdout, /Board check passed/);
   assert.ok(!second.stdout.includes(token) && !second.stderr.includes(token));
+});
+
+test("a no to the token's list, after the repo and the board are made, leaves out the token and nothing else", async (t) => {
+  const box = makeSandbox();
+  const board = await startBoard(box);
+  t.after(board.close);
+  const token = "github_pat_ONE_example_value_0001";
+  const report = join(box.root, "setup-report.json");
+  const tokenList = accountList(
+    "Vercel   saves the GitHub token from HUB_TOKEN on sample-hackathon-hub, so the board can read and write ada-gh/sample-hackathon-hub",
+    "Vercel   deploys sample-hackathon-hub again",
+  );
+  // Three answers: a yes to the list, a yes to "Set it up now?", and a no to the token's own list.
+  const run = await runSetup(box, TERMINAL_ARGS.filter((arg) => arg !== "--skip-tokens"), { HUB_TOKEN: token, HUB_SETUP_REPORT: report }, "y\ny\nn\n");
+  const said = `${run.stdout}\n${run.stderr}`;
+  assert.ok(said.includes(`${tokenList}\n\n  ${QUESTION}`), said);
+  // By the time of that no, this run has made the repo, invited two people and put the board live. The no
+  // keeps the token off the board: nothing is saved, and there is no second deploy.
+  assert.deepEqual(accountCalls(calls(box)).map((call) => call.args.slice(0, 3).join(" ")), [
+    "repo create ada-gh/sample-hackathon-hub",
+    "api -X PUT",
+    "api -X PUT",
+    "project create sample-hackathon-hub",
+    "link --yes --project",
+    "env add HUB_KEY",
+    "env add HUB_REPO",
+    "deploy --prod --yes",
+  ]);
+  // So "nothing was created" would be false. The no is to the token alone: the run says the token step is
+  // left out, right after the question, and goes on to the message for the team and the report.
+  assert.ok(!said.includes("Nothing was created and nobody was invited"), said);
+  assert.ok((stepLines(run.stdout, 8).at(-2) ?? "").startsWith(`  ${QUESTION}`), run.stdout);
+  assert.equal(stepLines(run.stdout, 8).at(-1), TOKEN_SKIPPED);
+  assert.equal(run.code, 0, said);
+  assert.ok(stepLines(run.stdout, 9).length > 0, "step 9 did not run after the no");
+  assert.ok(existsSync(report), "the report for whoever started setup was not written");
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { byHand: [] });
+  assert.ok(!said.includes(token));
 });
 
 test("adding a late teammate keeps the team and the owner, and the push takes teammates' commits first", async (t) => {
