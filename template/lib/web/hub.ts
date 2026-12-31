@@ -1,6 +1,7 @@
 import "server-only";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { eventConfigFrom, withConfigDates, type EventConfig } from "./event-config";
+import { nowFrom } from "./home";
 import { MENTOR_QUESTIONS_FILE, parseQuestionOrder } from "./mentor-questions";
 import { extractPromptText } from "./onboarding";
 import { parseKbPage, slugFromPath } from "./kb";
@@ -59,7 +60,7 @@ export function agendaWithGates(agenda: AgendaEntry[], board: Board): AgendaEntr
 }
 
 export async function loadHub(): Promise<Hub> {
-  const now = Date.now();
+  const now = nowFrom(process.env, Date.now());
   const snapshot = await loadSnapshot();
   if (!snapshot.data) {
     const config = eventConfigFrom(null).data;
