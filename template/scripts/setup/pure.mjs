@@ -268,30 +268,30 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
-// In an address read as text, everything up to the last "@" that stands before
-// something shaped like a host. A password can hold any character, so nothing
-// before that "@" is kept.
-const BEFORE_THE_HOST = /^.*@(?=[^@/:?#\s]+(?:[:/]|$))/s;
-
 // An origin address safe to print: any name, password, query string or fragment in it is removed.
+// Nothing that stands before the last "@" is kept, whatever follows it: a password can hold any
+// character, so no shape of an address is trusted to say where the password ends. That costs an
+// address with an "@" in its path the part before it; it never shows a secret.
 export function addressWithoutCredentials(address) {
   const text = String(address ?? "").trim();
   // A folder on this machine holds no credentials, whatever stands in its name.
-  if (/^[/.~]/.test(text)) return text;
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text)?.[0] ?? "";
-  if (scheme) {
+  if (/^(?:\/(?!\/)|[.~])/.test(text)) return text;
+  let cleaned = text;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
     try {
       const url = new URL(text);
       url.username = "";
       url.password = "";
       url.search = "";
       url.hash = "";
-      return url.toString();
+      cleaned = url.toString();
     } catch {
-      // Not a URL Node can read; stripped as text below.
+      // Not a URL Node can read; it goes on as text.
     }
   }
-  return scheme + text.slice(scheme.length).replace(BEFORE_THE_HOST, "").replace(/[?#].*$/s, "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(cleaned)?.[0] ?? "";
+  const rest = cleaned.slice(scheme.length);
+  return scheme + rest.slice(rest.lastIndexOf("@") + 1).replace(/[?#].*$/s, "");
 }
 
 // The repo GitHub shows for an origin URL, or "" when origin is not on GitHub.

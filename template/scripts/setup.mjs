@@ -146,6 +146,10 @@ const OPTIONS = {
 
 class SetupError extends Error {}
 
+// A stop where nothing is wrong and nothing is to fix: what was asked for is two runs.
+// main prints its sentence alone, without the advice to fix something and run again.
+class TwoRunsStop extends SetupError {}
+
 // Setup was about to act in an account without that action on its list:
 // a fault in setup, so main ends it with code 3 and no fix-it advice.
 class UnlistedActionError extends SetupError {
@@ -912,7 +916,7 @@ function newKeyWaits(ctx) {
 // A --tokens run deploys the board but never sets its key, so a waiting key goes first.
 function tokensRunStop(ctx) {
   if (!ctx.opts.tokens || ctx.opts["skip-tokens"] || !newKeyWaits(ctx)) return null;
-  return "A new unlock key is waiting: ./hub setup finishes it, then run ./hub setup --tokens.";
+  return "The new unlock key is not on Vercel yet. Run ./hub setup first, then ./hub setup --tokens.";
 }
 
 // The key inside a saved link, so a later run can still check the board.
@@ -1068,7 +1072,7 @@ function tokenFromEnv(token) {
 async function stepTokens(ctx) {
   heading(8, "Live mode token");
   const tokensStop = tokensRunStop(ctx);
-  if (tokensStop) throw new SetupError(tokensStop);
+  if (tokensStop) throw new TwoRunsStop(tokensStop);
   if (!ctx.opts.tokens && !ctx.config.hub.repo) {
     say("  Skipped: it needs the GitHub repo first.");
     return;
@@ -1427,7 +1431,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       throw new SetupError(`--repo "${opts.repo}" must be owner/name, like ada-gh/my-hub.`);
     }
     if (opts.tokens && opts["new-key"]) {
-      throw new SetupError("--tokens and --new-key are two runs: ./hub setup --new-key first, then ./hub setup --tokens.");
+      throw new TwoRunsStop("--tokens and --new-key cannot run together. Run ./hub setup --new-key first, then ./hub setup --tokens.");
     }
     ctx.config = readConfig(hubDir);
     ctx.team = readTeam(hubDir);
@@ -1486,6 +1490,10 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     if (error instanceof UnlistedActionError) {
       process.stderr.write(`Setup stopped: ${error.message}\n`);
       return 3;
+    }
+    if (error instanceof TwoRunsStop) {
+      process.stderr.write(`\nSetup stopped: ${error.message}\n`);
+      return 1;
     }
     if (error instanceof SetupError) {
       process.stderr.write(`\nSetup stopped: ${error.message}\nFix that and run ./hub setup again; finished steps are kept.\n`);
