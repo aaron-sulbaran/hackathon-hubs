@@ -236,7 +236,7 @@ export function foldEvents(events, team, options = {}) {
         break;
       case 'item.block':
         target.lane = 'needs_human';
-        target.needs = data.needs || 'team';
+        target.needs = (typeof data.needs === 'string' && data.needs.trim()) || 'team';
         target.blocker = event.text || event.title;
         break;
       case 'item.done':

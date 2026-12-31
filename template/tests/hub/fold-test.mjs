@@ -56,6 +56,11 @@ test('item lifecycle: add, claim, update, note, comment, block, done', () => {
   assert.equal(item.updatedAt, events[5].at);
   // A block that names nobody (an empty name in a hand-made post) waits on the team.
   assert.equal(foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: '' })], team, { now: NOW }).items[0].needs, 'team');
+  // A file written by hand can hold anything there: blank or not text also means the team, and a name is trimmed.
+  for (const [given, expected] of [['   ', 'team'], [{}, 'team'], [['ada'], 'team'], [7, 'team'], [true, 'team'], [null, 'team'], [' ada ', 'ada']]) {
+    const blocked = foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: given })], team, { now: NOW }).items[0];
+    assert.equal(blocked.needs, expected, `needs ${JSON.stringify(given)}`);
+  }
 
   events.push(ev(6, 'grace', 'item.done', 't-aaaa', 'Merged', { links: ['https://example.com/pr/1'] }));
   board = foldEvents(events, team, { now: NOW });
