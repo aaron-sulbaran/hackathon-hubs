@@ -60,7 +60,7 @@
 {"inside":[],"parts":[".hub .need .switch"],"declarations":{"grid-row":"span 2","margin-left":"-8px"}},
 {"inside":[],"parts":[".hub .need .q"],"declarations":{"font-size":"19px","line-height":"1.35","font-weight":"600","text-wrap":"pretty"}},
 {"inside":[],"parts":[".hub .need .q small",".hub .meta"],"declarations":{"display":"block","font-size":"15px","font-weight":"400","color":"var(--quiet)","line-height":"1.4"}},
-{"inside":[],"parts":[".hub .need .q small"],"declarations":{"margin-top":"3px"}},
+{"inside":[],"parts":[".hub .need .q small"],"declarations":{"margin-top":"3px","white-space":"pre-line"}},
 {"inside":[],"parts":[".hub .acts"],"declarations":{"display":"flex","flex-wrap":"wrap","align-items":"center","gap":"10px","padding":"10px 0 4px"}},
 {"inside":[],"parts":[".hub .receipt"],"declarations":{"display":"flex","flex-wrap":"wrap","align-items":"center","gap":"2px 14px","min-height":"48px"}},
 {"inside":[],"parts":[".hub .receipt p"],"declarations":{"font-weight":"600"}},

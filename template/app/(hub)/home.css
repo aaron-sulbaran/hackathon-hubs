@@ -69,7 +69,7 @@ html:has(.hub) { scroll-behavior: smooth; }
 .hub .need .switch { grid-row: span 2; margin-left: -8px; }
 .hub .need .q { font-size: 19px; line-height: 1.35; font-weight: 600; text-wrap: pretty; }
 .hub .need .q small, .hub .meta { display: block; font-size: 15px; font-weight: 400; color: var(--quiet); line-height: 1.4; }
-.hub .need .q small { margin-top: 3px; }
+.hub .need .q small { margin-top: 3px; white-space: pre-line; }
 .hub .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0 4px; }
 .hub .receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 48px; }
 .hub .receipt p { font-weight: 600; }

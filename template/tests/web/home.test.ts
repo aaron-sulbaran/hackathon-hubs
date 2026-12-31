@@ -388,33 +388,34 @@ describe("needs you", () => {
     const lookFor = "Look for: Wifi off, the whole demo. Twice in a row.";
     // A check nobody has marked ready waits for nobody yet.
     expect(kinds(homeNeeds(connected(nowMs, [added])))).not.toContain("check");
-    // The title is a sentence of its own. What the agent says it did stays off the row: the person looks at the criteria.
-    const row = { kind: "check", id: "g-demo", sentence: "Ready to check: Demo runs without network.", small: `Linus\u2019s agent says so, 2:05 AM. ${lookFor}`, field: null, keys: ["Pass", "Fail"] };
+    // The title is a sentence of its own. What the agent says it did stays off the row: the person looks at the criteria,
+    // and those start on a line of their own, not in the middle of who said so.
+    const row = { kind: "check", id: "g-demo", sentence: "Ready to check: Demo runs without network.", small: `Linus\u2019s agent says so, 2:05 AM.\n${lookFor}`, field: null, keys: ["Pass", "Fail"] };
     // Only a person may pass or fail it, so it stands there for everybody, also with nobody chosen.
     for (const who of ["ada", "linus", "grace", null]) expect(homeNeeds(connected(nowMs, [added, ready], { who }))).toContainEqual(row);
     // Marked ready by a person on the board: the person says so, not an agent.
     const byHand = ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" });
-    expect(homeNeeds(connected(nowMs, [added, byHand]))).toContainEqual({ ...row, small: `Linus says so, 2:05 AM. ${lookFor}` });
+    expect(homeNeeds(connected(nowMs, [added, byHand]))).toContainEqual({ ...row, small: `Linus says so, 2:05 AM.\n${lookFor}` });
     for (const verdict of ["gate.pass", "gate.fail"]) {
       expect(kinds(homeNeeds(connected(nowMs, [added, ready, ev(nowMs - 5 * MIN, "ada", "web", verdict, "Decided", { ref: "g-demo" })])))).not.toContain("check");
     }
     // Failed, then marked ready again: it waits for a person again, and the moment is the later one.
     const failed = ev(nowMs - 5 * MIN, "ada", "web", "gate.fail", "Failed: Demo runs without network", { ref: "g-demo" });
     const readyAgain = ev(nowMs - 2 * MIN, "grace", "agent", "gate.propose", "Fixed the cache.", { ref: "g-demo" });
-    expect(homeNeeds(connected(nowMs, [added, ready, failed, readyAgain]))).toContainEqual({ ...row, small: `Grace\u2019s agent says so, 2:12 AM. ${lookFor}` });
+    expect(homeNeeds(connected(nowMs, [added, ready, failed, readyAgain]))).toContainEqual({ ...row, small: `Grace\u2019s agent says so, 2:12 AM.\n${lookFor}` });
 
     const checkOf = (events: HubEvent[]) => homeNeeds(connected(nowMs, events)).find((need) => need.kind === "check");
     // A check without criteria (older data) says only who and when. A title that ends its own sentence keeps its mark.
     expect(checkOf([add([]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.");
     // A criterion with nothing in it is no criterion: it adds no full stop of its own.
     expect(checkOf([add(["", "   "]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.");
-    expect(checkOf([add(["Wifi off", "   "]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM. Look for: Wifi off.");
+    expect(checkOf([add(["Wifi off", "   "]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.\nLook for: Wifi off.");
     expect(checkOf([add([], "Does the demo run without network?"), ready])?.sentence).toBe("Ready to check: Does the demo run without network?");
     // A criterion typed over several lines stands in one. Many long ones are cut between words, counted from "Look for:".
-    expect(checkOf([add(["Wifi off,\n  the whole demo"]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM. Look for: Wifi off, the whole demo.");
+    expect(checkOf([add(["Wifi off,\n  the whole demo"]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.\nLook for: Wifi off, the whole demo.");
     const long = ["The whole journey from the first screen to the results card with the wifi switched off", "A second run right after the first one without a reload in between", "The results card shows the store that is nearest to the hall and its opening hours"];
     const cutSmall = checkOf([add(long), ready])?.small ?? "";
-    const said = "Linus\u2019s agent says so, 2:05 AM. ";
+    const said = "Linus\u2019s agent says so, 2:05 AM.\n";
     expect(cutSmall.startsWith(`${said}Look for: ${long[0]}. A second run`)).toBe(true);
     expect(cutSmall.endsWith("\u2026")).toBe(true);
     expect(cutSmall.slice(said.length).length).toBeLessThanOrEqual(181);
