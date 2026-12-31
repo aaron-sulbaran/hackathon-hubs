@@ -24,7 +24,7 @@ import {
   parseJsonOutput,
   parseVercelWhoami,
   vercelFailure,
-  accountActions,
+  accountActionEntries,
   buildPlan,
   requireApproved,
   checkTeam,
@@ -748,6 +748,16 @@ function vercelReady(ctx) {
   return !ctx.opts["skip-vercel"] && ctx.facts.vercel.installed && ctx.facts.vercel.loggedIn;
 }
 
+function originRepoUnknown(ctx) {
+  if (ctx.opts.repo || ctx.config.hub.repo) return false;
+  const origin = git(ctx, ["remote", "get-url", "origin"]);
+  return origin.ok && !repoFromRemote(origin.out);
+}
+
+function hasBoardFromFolder(ctx) {
+  return existsSync(join(ctx.hubDir, ".vercel", "project.json")) && Boolean(ctx.state.boardUrl);
+}
+
 function printManualBoard(ctx) {
   say("  By hand:");
   say("    1. Install and log in: npm i -g vercel && vercel login");
@@ -943,6 +953,10 @@ function showLink(ctx, boardUrl, key) {
 
 async function stepBoard(ctx) {
   heading(7, "Board on Vercel");
+  if (!deployOnly(ctx.opts, ctx.state) && originRepoUnknown(ctx)) {
+    say("  Skipped: it needs the GitHub repo first.");
+    return;
+  }
   if (ctx.opts["skip-vercel"]) {
     say("  Skipped (--skip-vercel).");
     printManualBoard(ctx);
@@ -1038,6 +1052,10 @@ function tokenFromEnv(token) {
 
 async function stepTokens(ctx) {
   heading(8, "Live mode token");
+  if (!ctx.opts.tokens && !ctx.config.hub.repo) {
+    say("  Skipped: it needs the GitHub repo first.");
+    return;
+  }
   if (ctx.state.tokensSet && !ctx.opts.tokens) {
     say("  The board's GitHub token is set. To replace it: ./hub setup --tokens");
     return;
@@ -1062,6 +1080,10 @@ async function stepTokens(ctx) {
     say("  Needs the Vercel CLI, logged in (npm i -g vercel && vercel login). Then ./hub setup --tokens");
     return;
   }
+  if (!hasBoardFromFolder(ctx)) {
+    say("  Needs the board first. Run ./hub setup: it makes the board, then asks for the token.");
+    return;
+  }
   // --yes never asks, so a missing token is an error that names its variable, checked before anything changes.
   if (ctx.opts.yes && !fromEnv) {
     const missing = settings.filter((token) => !tokenFromEnv(token)).map((token) => (token.envNames.length > 1 ? "HUB_TOKEN" : token.envNames[0]));
@@ -1070,6 +1092,7 @@ async function stepTokens(ctx) {
   const envTaken = fromEnv && (ctx.opts.yes || !process.stdin.isTTY);
   if (envTaken && !ctx.tokenListed) {
     const gate = await confirmTokenActions(ctx);
+    if (gate === 4 && !ctx.opts.tokens) return;
     if (gate) return gate;
   }
   const values = new Map();
@@ -1112,6 +1135,10 @@ async function stepTokens(ctx) {
 
 function stepMessage(ctx) {
   heading(9, "Message for the team");
+  if (!ctx.config.hub.repo) {
+    say("  Not yet. Your team needs the GitHub repo first: ./hub setup --repo {owner}/{repo}");
+    return;
+  }
   const repo = ctx.config.hub.repo || `<owner>/${ctx.config.event.slug}-hub`;
   const branch = existsSync(join(ctx.hubDir, ".git")) ? currentBranch(ctx) : "main";
   if (ctx.printLink) {
@@ -1170,7 +1197,7 @@ async function gatherPlanFacts(ctx) {
   const promptCurrent = !rendered.error && readText(join(ctx.hubDir, PROMPT_FILE)) === rendered.data;
   const gitRepo = existsSync(join(ctx.hubDir, ".git"));
   const origin = gitRepo ? git(ctx, ["remote", "get-url", "origin"]) : { ok: false, out: "" };
-  const repo = ctx.opts.repo ?? (repoFromRemote(origin.out) || config.hub.repo);
+  const repo = ctx.opts.tokens ? config.hub.repo : ctx.opts.repo ?? (repoFromRemote(origin.out) || config.hub.repo);
   const onboarding = onboardingOwners(ctx.hubDir);
   const linked = existsSync(join(ctx.hubDir, ".vercel", "project.json"));
   const names = vercelReady(ctx) && linked ? productionEnvNames(ctx) : null;
@@ -1239,6 +1266,7 @@ async function gatherPlanFacts(ctx) {
     uncommitted: !gitRepo || git(ctx, ["status", "--porcelain"]).out !== "",
     originExists: repoExistsNow,
     originAddress: origin.ok ? addressWithoutCredentials(origin.out) : "",
+    repoUnknown: Boolean(origin.ok && !repo),
     unpushed,
     plannedRepo: `${ctx.opts["github-owner"] ?? (ctx.facts.gh.login || "<you>")}/${ctx.opts["repo-name"] ?? `${event.slug}-hub`}`,
     repo,
@@ -1270,17 +1298,33 @@ async function gatherPlanFacts(ctx) {
 
 // ---------- the one yes, and the report for whoever started setup ----------
 
-function printAccountActions(actions) {
+function printAccountActions(entries) {
   say("  Next, setup does this in your accounts:");
-  for (const line of actions) say(`    ${line}`);
+  for (const entry of entries) say(`    ${entry.line}`);
 }
+
+const NO_REPO_KNOWN_LINES = [
+  "  No invites and no board yet: setup can't tell which GitHub repo this is.",
+  "  If it is on GitHub, run ./hub setup again with --repo {owner}/{repo}.",
+];
 
 // Shows a list of account actions and, without --yes, asks once. A yes
 // approves each account that has a line in the list. Returns 0 to go on, 4
 // when the person says no, and 5 when a yes was needed and nobody could give it.
-async function askAccountActions(ctx, actions) {
-  if (actions.length === 0) return 0;
-  printAccountActions(actions);
+async function askAccountActions(
+  ctx,
+  entries,
+  {
+    declinedLines = ["  Nothing was created and nobody was invited. Your answers are saved in this folder.", "  When you are ready: ./hub setup"],
+    afterLines = [],
+  } = {},
+) {
+  if (entries.length === 0) {
+    for (const line of afterLines) say(line);
+    return 0;
+  }
+  printAccountActions(entries);
+  for (const line of afterLines) say(line);
   if (!ctx.opts.yes) {
     say("");
     const answer = await ctx.asker.prompt("  Do it now? (y/N) ");
@@ -1290,21 +1334,21 @@ async function askAccountActions(ctx, actions) {
       return 5;
     }
     if (!/^y/i.test(answer)) {
-      say("  Nothing was created and nobody was invited. Your answers are saved in this folder.");
-      say("  When you are ready: ./hub setup");
+      for (const line of declinedLines) say(line);
       return 4;
     }
   }
-  ctx.approved.github = ctx.approved.github || actions.some((line) => line.startsWith("GitHub"));
-  ctx.approved.vercel = ctx.approved.vercel || actions.some((line) => line.startsWith("Vercel"));
-  if (actions.some((line) => line.includes("saves the GitHub token"))) ctx.tokenListed = true;
+  ctx.approved.github = ctx.approved.github || entries.some((entry) => entry.account === "github");
+  ctx.approved.vercel = ctx.approved.vercel || entries.some((entry) => entry.account === "vercel");
+  if (entries.some((entry) => entry.line.includes("saves the GitHub token"))) ctx.tokenListed = true;
   return 0;
 }
 
-async function confirmAccountActions(ctx) {
+async function confirmAccountActions(ctx, options = {}) {
   const facts = await gatherPlanFacts(ctx);
   if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
-  return askAccountActions(ctx, accountActions(facts));
+  const unknown = facts.repoUnknown && !facts.deployOnly && !facts.tokensOnly;
+  return askAccountActions(ctx, accountActionEntries(facts), { ...options, afterLines: unknown ? NO_REPO_KNOWN_LINES : [] });
 }
 
 // The token step's own list, from the same facts and the same builder as
@@ -1312,7 +1356,9 @@ async function confirmAccountActions(ctx) {
 async function confirmTokenActions(ctx) {
   const facts = await gatherPlanFacts(ctx);
   if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
-  return askAccountActions(ctx, accountActions({ ...facts, tokensOnly: true, tokenFromEnv: true }));
+  return askAccountActions(ctx, accountActionEntries({ ...facts, tokensOnly: true, tokenFromEnv: true }), {
+    declinedLines: ["  Skipped. Any time later: ./hub setup --tokens"],
+  });
 }
 
 function writeSetupReport(ctx) {
@@ -1366,10 +1412,15 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       say("Dry run: nothing below has happened. Each line says what ./hub setup would do.\n");
       const facts = await gatherPlanFacts(ctx);
       say(renderPlan(buildPlan(facts)));
-      const actions = accountActions(facts);
-      if (actions.length) {
+      const entries = accountActionEntries(facts);
+      const unknown = facts.repoUnknown && !facts.deployOnly && !facts.tokensOnly;
+      if (entries.length) {
         say("");
-        printAccountActions(actions);
+        printAccountActions(entries);
+        if (unknown) for (const line of NO_REPO_KNOWN_LINES) say(line);
+      } else if (unknown) {
+        say("");
+        for (const line of NO_REPO_KNOWN_LINES) say(line);
       }
       if (facts.stops.length) say(`\nThe real run would stop:\n${facts.stops.map((message) => `  ${message}`).join("\n")}`);
       return 0;
@@ -1388,7 +1439,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
       return ctx.boardCheckFailed ? 2 : 0;
     }
     if (onlyDeploy) {
-      const gate = await confirmAccountActions(ctx);
+      const gate = await confirmAccountActions(ctx, { declinedLines: ["  Nothing was deployed. When you are ready: ./hub setup --deploy"] });
       if (gate) return gate;
       await stepBoard(ctx);
       return ctx.boardCheckFailed ? 2 : 0;

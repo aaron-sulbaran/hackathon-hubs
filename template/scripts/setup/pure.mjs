@@ -268,16 +268,17 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
-// An origin address safe to print: any name and password in it are removed.
+// An origin address safe to print: any name, password or query string in it is removed.
 export function addressWithoutCredentials(address) {
   const text = String(address ?? "").trim();
   try {
     const url = new URL(text);
     url.username = "";
     url.password = "";
+    url.search = "";
     return url.toString();
   } catch {
-    return text;
+    return text.replace(/^[^@\s/]+@(?=[^:\s/]+:)/, "");
   }
 }
 
@@ -437,7 +438,8 @@ export function buildPlan(facts) {
   add("github", githubNeedsPerson ? "manual" : githubSteps.length ? "todo" : "done",
     githubNeedsPerson ? `${githubSteps.join(", ")}${githubSteps.length ? "; " : ""}create the repo by hand (steps printed below)` : githubSteps.length ? githubSteps.join(", ") : `${facts.repo} is set up`);
 
-  if (facts.skipVercel) add("board", "skip", "--skip-vercel");
+  if (!facts.deployOnly && !facts.tokensOnly && facts.originExists && !facts.repo) add("board", "skip", "needs the GitHub repo first");
+  else if (facts.skipVercel) add("board", "skip", "--skip-vercel");
   else if (!facts.vercel.installed || !facts.vercel.loggedIn) add("board", "manual", "install and log in to the Vercel CLI, then run ./hub setup again");
   else {
     const boardTodo = [];
@@ -452,6 +454,7 @@ export function buildPlan(facts) {
   else if (!facts.wantTokens) add("tokens", "skip", "optional; later: ./hub setup --tokens");
   else if (!facts.repo) add("tokens", "skip", "needs the GitHub repo first");
   else if (!facts.vercel.installed || !facts.vercel.loggedIn) add("tokens", "manual", "needs the Vercel CLI");
+  else if (facts.tokensOnly && !(facts.vercelLinked && facts.deployed)) add("tokens", "skip", "needs the board first");
   else add("tokens", "todo", "make two tokens, set them on Vercel, redeploy");
 
   add("message", "todo", "print the message for the team chat");
@@ -460,28 +463,31 @@ export function buildPlan(facts) {
   return plan.map((step) => (["preflight", "board"].includes(step.key) ? step : { ...step, status: "skip", detail: "--deploy on a finished hub only redeploys the board" }));
 }
 
-// What setup is about to do in the owner's accounts: the lines of the list shown before the one yes.
-export function accountActions(facts) {
-  const lines = [];
+// What setup is about to do in the owner's accounts, each line with the account
+// it belongs to, so a yes can be read from the entry and not from its words.
+export function accountActionEntries(facts) {
+  const entries = [];
+  const add = (account, line) => entries.push({ account, line });
   const ghLoggedIn = Boolean(facts.gh?.loggedIn);
   const githubActive = !facts.skipGithub && ghLoggedIn;
   const tokensRun = Boolean(facts.tokensOnly);
+  const repoUnknown = !tokensRun && !facts.deployOnly && Boolean(facts.originExists && !facts.repo);
 
   let githubLine = false;
   let repoCreated = false;
   if (!facts.deployOnly && !tokensRun && githubActive && !facts.originExists) {
-    lines.push(`GitHub   creates the private repo ${facts.plannedRepo} and pushes this folder to it`);
+    add("github", `GitHub   creates the private repo ${facts.plannedRepo} and pushes this folder to it`);
     githubLine = true;
     repoCreated = true;
   } else if (!facts.deployOnly && !tokensRun && facts.originExists && facts.unpushed) {
-    lines.push(`GitHub   pushes this folder to ${facts.repo || facts.originAddress}`);
+    add("github", repoUnknown ? `Git      pushes this folder to ${facts.originAddress}` : `GitHub   pushes this folder to ${facts.repo || facts.originAddress}`);
     githubLine = true;
   }
 
   const invites = facts.invitesToSend ?? [];
-  if (!facts.deployOnly && !tokensRun && githubActive && invites.length) {
+  if (!facts.deployOnly && !tokensRun && !repoUnknown && githubActive && invites.length) {
     const joined = invites.join(", ");
-    lines.push(githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
+    add("github", githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
   }
 
   // The board step acts on the repo this run leaves behind, not the one the
@@ -489,41 +495,54 @@ export function accountActions(facts) {
   const futureRepo = repoCreated ? facts.plannedRepo : facts.repo;
   const hubRepoSet = repoCreated ? false : facts.hubRepoSet;
 
-  const vercelActive = !facts.skipVercel && Boolean(facts.vercel?.installed) && Boolean(facts.vercel?.loggedIn) && !facts.vercelProjectError;
+  const boardFromFolder = Boolean(facts.vercelLinked && facts.deployed);
+  const vercelActive =
+    !facts.skipVercel &&
+    Boolean(facts.vercel?.installed) &&
+    Boolean(facts.vercel?.loggedIn) &&
+    !facts.vercelProjectError &&
+    !repoUnknown &&
+    !(tokensRun && !boardFromFolder);
   if (vercelActive) {
     const project = facts.vercelProject;
     const scope = facts.vercel.scope || "?";
     const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
     const tokenLine =
-      !facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet && futureRepo
+      (!facts.deployOnly || tokensRun) && facts.tokenFromEnv && !facts.tokensSet && futureRepo
         ? `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${futureRepo}`
         : null;
     if (!facts.vercelLinked) {
       if (facts.vercelProjectReused) {
-        lines.push(`Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
-        lines.push("         this replaces what that project shows now");
+        add("vercel", `Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
+        add("vercel", "         this replaces what that project shows now");
       } else {
-        lines.push(`Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
+        add("vercel", `Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
       }
-      if (tokenLine) lines.push(tokenLine);
+      if (tokenLine) add("vercel", tokenLine);
     } else if (tokensRun) {
       if (tokenLine) {
-        lines.push(tokenLine);
-        lines.push(`Vercel   deploys ${project} again`);
+        add("vercel", tokenLine);
+        add("vercel", `Vercel   deploys ${project} again`);
       }
     } else if (facts.newKey || facts.pendingNewKey) {
-      lines.push(`Vercel   sets a new key on ${project} and deploys again`);
-      lines.push("         everyone has to open the new unlock link");
-      if (tokenLine) lines.push(tokenLine);
+      add("vercel", `Vercel   sets a new key on ${project} and deploys again`);
+      add("vercel", "         everyone has to open the new unlock link");
+      if (tokenLine) add("vercel", tokenLine);
     } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
-      lines.push(`Vercel   deploys ${project} again`);
-      if (tokenLine) lines.push(tokenLine);
+      add("vercel", `Vercel   deploys ${project} again`);
+      if (tokenLine) add("vercel", tokenLine);
     } else if (tokenLine) {
-      lines.push(tokenLine);
+      add("vercel", tokenLine);
+      add("vercel", `Vercel   deploys ${project} again`);
     }
   }
 
-  return lines;
+  return entries;
+}
+
+// The lines of the list shown before the one yes.
+export function accountActions(facts) {
+  return accountActionEntries(facts).map((entry) => entry.line);
 }
 
 // The backstop behind the list: an account action this run did not show and
