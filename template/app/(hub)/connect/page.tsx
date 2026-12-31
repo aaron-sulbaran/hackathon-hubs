@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
 import { ConnectScreen } from "@/components/connect/ConnectScreen";
 import { Scene } from "@/components/connect/Scene";
 import { SESSION_COOKIE } from "@/lib/web/auth";
@@ -18,7 +19,7 @@ export const viewport: Viewport = { themeColor: "#FFE600" };
 
 /** The tab names the event, so like the layout's own title it is only there for a visitor who may see the hub. */
 export async function generateMetadata(): Promise<Metadata> {
-  if (!sessionAllows((await cookies()).get(SESSION_COOKIE)?.value)) return {};
+  if (!(await sessionAllows((await cookies()).get(SESSION_COOKIE)?.value))) return {};
   const { config } = await getHub();
   return { title: `Connect your agent, ${config.event.name}` };
 }
@@ -29,8 +30,10 @@ export async function generateMetadata(): Promise<Metadata> {
 // render every so often, and that is how the page learns of the post.
 
 export default async function ConnectPage() {
-  const { board, config, repo, nowIso, from, error } = await getHub();
+  // The layout's check does not keep this page from rendering, so the page asks for itself before it loads the hub.
   const jar = await cookies();
+  if (!(await sessionAllows(jar.get(SESSION_COOKIE)?.value))) notFound();
+  const { board, config, repo, nowIso, from, error } = await getHub();
   const view = connectView({
     board,
     nowMs: Date.parse(nowIso),

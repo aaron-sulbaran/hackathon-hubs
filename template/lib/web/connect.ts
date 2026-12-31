@@ -270,11 +270,9 @@ export function copiedAt(saved: string | undefined, id: string, nowMs: number): 
   return pressedMs <= nowMs ? pressedMs : null;
 }
 
-/** Whether what was copied by hand is this line and nothing else, whatever space stands around it. Not built yet. */
+/** Whether what was copied by hand is this line and nothing else, whatever space stands around it. */
 export function copiesTheWholeLine(selected: string, line: string): boolean {
-  void selected;
-  void line;
-  return false;
+  return selected.trim() === line;
 }
 
 /** True for the connect screen's own path, which brings its own header like the home page. */

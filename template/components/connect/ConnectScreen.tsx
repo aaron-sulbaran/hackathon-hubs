@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { APP_ROOT } from "@/lib/web/base-path";
-import { COPIED_COOKIE, type ConnectPart, type ConnectStep, type ConnectView } from "@/lib/web/connect";
+import { COPIED_COOKIE, copiesTheWholeLine, type ConnectPart, type ConnectStep, type ConnectView } from "@/lib/web/connect";
 import { NameRows, useChoose } from "./Names";
 import { Top } from "./Top";
 
@@ -32,7 +32,7 @@ async function copyText(text: string): Promise<boolean> {
 
 function saveCopied(value: string): void {
   // The hub's own path, like the choice of who is on this device.
-  document.cookie = `${COPIED_COOKIE}=${value}; path=${APP_ROOT}; max-age=${COPIED_FOR_SECONDS}; SameSite=Lax`;
+  document.cookie = `${COPIED_COOKIE}=${encodeURIComponent(value)}; path=${APP_ROOT}; max-age=${COPIED_FOR_SECONDS}; SameSite=Lax`;
 }
 
 function selectAllOf(element: HTMLElement): void {
@@ -131,6 +131,28 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   const [saysCopiedAgain, setSaysCopiedAgain] = useState(false);
   const words = useRef<HTMLDivElement>(null);
   const wasInTheWords = useRef(false);
+  // What the page shows now, for code that waited: the person may have changed in between.
+  const latest = useRef(view);
+  // The line of a copy whose saved time is the last render's, until a fresh render brings the time of the copy.
+  const waitsForFreshTime = useRef<string | null>(null);
+  const copiedByHand = useRef<number | undefined>(undefined);
+
+  // This one stands before the other effects, so they and every later press find the render on the page.
+  useLayoutEffect(() => {
+    latest.current = view;
+  });
+
+  // The last render can be old when Copy is pressed, in a tab that was in the background. The first newer time is the copy's.
+  useLayoutEffect(() => {
+    const line = waitsForFreshTime.current;
+    waitsForFreshTime.current = null;
+    const { copied, line: lineNow } = latest.current;
+    if (line === null || copied === null || lineNow !== line) return;
+    saveCopied(copied);
+    setLastSaved(copied);
+  }, [view.copied]);
+
+  useEffect(() => () => window.clearTimeout(copiedByHand.current), []);
 
   useEffect(() => {
     if (!saysCopiedAgain) return;
@@ -157,31 +179,48 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   };
 
   const rememberTheCopy = () => {
-    if (view.copied !== null) saveCopied(view.copied);
+    const { copied, line: copiedNow } = latest.current;
+    if (copied !== null) {
+      saveCopied(copied);
+      waitsForFreshTime.current = copiedNow;
+    }
     flushSync(() => {
       setRefusedLine(null);
-      setCopiedLine(view.line);
-      setLastSaved(view.copied);
+      setCopiedLine(copiedNow);
+      setLastSaved(copied);
     });
-    if (view.copied !== null) againKey.current?.focus();
+    if (copied !== null) againKey.current?.focus();
+    router.refresh();
   };
 
   const copyTheLine = async (): Promise<boolean> => {
-    if (view.line === null) return false;
-    if (await copyText(view.line)) {
+    const asked = view.line;
+    if (asked === null) return false;
+    const worked = await copyText(asked);
+    if (latest.current.line !== asked) return false;
+    if (worked) {
       rememberTheCopy();
       return true;
     }
-    flushSync(() => setRefusedLine(view.line));
+    flushSync(() => setRefusedLine(asked));
     copyKey.current?.focus();
     if (line.current) selectAllOf(line.current);
     return false;
   };
 
+  /** Copied by hand counts too, when it is the whole line. */
+  const countACopyByHand = () => {
+    const asked = view.line;
+    if (asked === null || !copiesTheWholeLine(window.getSelection()?.toString() ?? "", asked)) return;
+    window.clearTimeout(copiedByHand.current);
+    // The browser takes the selection after this event, so the box must still be there then.
+    copiedByHand.current = window.setTimeout(() => {
+      if (latest.current.line === asked) rememberTheCopy();
+    }, 0);
+  };
+
   const copyAgain = async () => {
-    if (!(await copyTheLine())) return;
-    setSaysCopiedAgain(true);
-    router.refresh();
+    if (await copyTheLine()) setSaysCopiedAgain(true);
   };
 
   return (
@@ -214,20 +253,19 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
           {connected === null && view.line !== null && start !== null && (
             <section className="step start-step">
               <div className="line">
-                {/* Copied by hand counts too. The browser takes the selection after this event, so the box must still be there then. */}
-                <code className="code" id="line" ref={line} onCopy={() => window.setTimeout(rememberTheCopy, 0)}>
+                <code className="code" id="line" ref={line} onCopy={countACopyByHand}>
                   {view.line}
                 </code>
                 <button className="press" id="copy" type="button" ref={copyKey} onClick={() => void copyTheLine()}>
                   {start.key}
                 </button>
               </div>
-              {wasRefused && (
-                <p className="sorry" role="status">
-                  {view.refused}
-                </p>
-              )}
+              {wasRefused && <p className="sorry">{view.refused}</p>}
               <p>{waiting === null && wasCopied ? start.copied : start.paste}</p>
+              {/* Always there, so a screen reader announces the words when they arrive. */}
+              <span className="sr" role="status">
+                {wasRefused && view.refused}
+              </span>
             </section>
           )}
           {connected === null && waiting !== null && start !== null && (
