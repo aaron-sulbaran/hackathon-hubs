@@ -90,6 +90,8 @@ describe("the home page's markup", () => {
     expect(page).not.toMatch(/^\s*["']use client["']/m);
     expect(page).toMatch(/from\s+["']@\/lib\/web\/home["']/);
     for (const name of ["homeClock", "homeNeeds", "homePeople", "homePosts", "homeSchedule", "homeHandbook", "headerLine"]) expect(page).toContain(name);
+    // Its input is built where every page with the header builds it, so each of them counts the same needs.
+    expect(page).toMatch(/\bpageInput\(/);
     expect(page).toMatch(/import\s+["']\.\/home\.css["']/);
     expect(partFiles().length).toBeGreaterThan(0);
   });
@@ -172,9 +174,9 @@ describe("the home page's markup", () => {
   it("shows the schedule and the handbook the data hands it, and leads to the whole schedule", () => {
     const source = pageSource();
     expect(source).toContain("WHOLE_SCHEDULE");
-    // Every item and every post are one click away, on the board page.
+    // Every item and every post are one click away: the items on the board page, the posts on a page of their own.
     for (const link of ["ALL_WORK", "ALL_POSTS"]) expect(source).toMatch(new RegExp(`href=\\{${link}\\.href\\}`));
-    expect(read("app/(hub)/board/page.tsx")).toContain('id="feed-heading"');
+    expect(exists("app/(hub)/posts/page.tsx")).toBe(true);
     expect(source).not.toContain("Whole schedule");
     for (const words of ["No schedule yet", "Nothing left on the schedule", "Not filled in yet"]) expect(source).not.toContain(words);
     // What a person's row and a post open to: every file, the tool, what the post was about.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { makeEvent, SETUP_AGENT } from "@/lib/hub/schema.mjs";
-import { agentNotePost, ALL_POSTS, ALL_WORK, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
+import { agentNotePost, ALL_POSTS, ALL_WORK, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pageInput, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
 import { buildWebEvent } from "@/lib/web/event-input";
 import { parseKbPage } from "@/lib/web/kb";
 import type { AgendaEntry } from "@/lib/web/playbook";
@@ -660,7 +660,7 @@ describe("latest posts", () => {
     expect(update("Moved it to the new account", { lane: "in_flight", status: "Testing" })).toBe("Updated: Deploy the demo build. Moved it to the new account");
   });
 
-  it("shows the six newest and says when there are older ones", () => {
+  it("shows the six newest and says when there are older ones, and as many as the page of all posts asks for", () => {
     const nowMs = clockAt("02:14");
     for (let count = 0; count <= 10; count += 1) {
       const events = Array.from({ length: count }, (_, index) => ev(nowMs - (count - index) * MIN, "ada", "agent", "note", `Post ${index + 1}`));
@@ -668,6 +668,15 @@ describe("latest posts", () => {
       expect(posts.map((post) => post.text)).toEqual(Array.from({ length: Math.min(count, 6) }, (_, index) => `Post ${count - index}`));
       expect(older).toBe(count > 6);
     }
+    // The page of all posts shows the same rows, 50 of them: it names how many it wants, and the home page keeps its six.
+    const sixty = Array.from({ length: 60 }, (_, index) => ev(nowMs - (60 - index) * MIN, "ada", "agent", "note", `Post ${index + 1}`));
+    const input = { ...bare(nowMs), board: fold(sixty, nowMs) };
+    const fifty = homePosts(input, 50);
+    expect(fifty.posts.map((post) => post.text)).toEqual(Array.from({ length: 50 }, (_, index) => `Post ${60 - index}`));
+    expect(fifty.older).toBe(true);
+    expect(fifty.posts.slice(0, 6)).toEqual(homePosts(input).posts);
+    expect(homePosts(input, 60).posts).toHaveLength(60);
+    expect(homePosts(input, 60).older).toBe(false);
   });
 });
 
@@ -707,9 +716,9 @@ describe("schedule", () => {
     for (const agenda of [[], undefined]) expect(homeSchedule(bare(clockAt("06:30"), { agenda }))).toEqual({ rows: [], empty: "No schedule yet. Ask your agent to add the event\u2019s schedule to the hub." });
     expect(homeSchedule(bare(clockAt("16:30"), { agenda: sunday }))).toEqual({ rows: [], empty: "Nothing left on the schedule." });
     expect(WHOLE_SCHEDULE).toEqual({ label: "Whole schedule", href: "/calendar" });
-    // The board page has every item and every post. The home page has no other way there.
+    // The board page has every item, the page of all posts every post. The home page has no other way there.
     expect(ALL_WORK).toEqual({ label: "All work", href: "/board" });
-    expect(ALL_POSTS).toEqual({ label: "All posts", href: "/board#feed-heading" });
+    expect(ALL_POSTS).toEqual({ label: "All posts", href: "/posts" });
   });
 });
 
@@ -986,5 +995,20 @@ describe("small facts the page needs", () => {
   it("knows the home page from every other page, so the pages not yet rebuilt keep their header and tabs", () => {
     expect(isHomePath("/")).toBe(true);
     for (const other of ["/board", "/calendar", "/decide", "/kb", "/kb/rules", "/p/ada", "/design"]) expect(isHomePath(other)).toBe(false);
+  });
+
+  it("builds the input of every page with the header in one place, so the count beside \u201cNeeds you\u201d is the same on each", () => {
+    const nowMs = clockAt("02:14");
+    const nowIso = new Date(nowMs).toISOString();
+    const board = fold([], nowMs);
+    const starts: AgendaEntry = { id: "c-start", title: "Hacking starts", kind: "event", startMs, endMs: startMs + 15 * MIN, point: false, where: null, source: "calendar" };
+    const closes: AgendaEntry = { id: "config-submit", title: "Submissions due", kind: "deadline", startMs: deadlineMs, endMs: deadlineMs, point: true, where: null, source: "deadline" };
+    const input = pageInput({ board, agenda: [starts, closes], nowIso }, "grace");
+    expect(input).toMatchObject({ board, nowMs, agenda: [starts, closes], startMs, deadlineMs, who: "grace" });
+    // A hub without a schedule has neither date, and nobody may be chosen on the device.
+    expect(pageInput({ board, agenda: [], nowIso }, null)).toMatchObject({ nowMs, agenda: [], startMs: null, deadlineMs: null, who: null });
+    // The questions with pages of their own are left to those pages, whichever page does the counting.
+    for (const title of ["Design review: the results card", "Mentor question: what do judges want to see first?", "Sponsor question: may we use the paid tier?", "organizer question: when do the doors close?"]) expect(input.quietQuestion?.(title)).toBe(true);
+    expect(input.quietQuestion?.("Who presents the demo at the expo?")).toBe(false);
   });
 });
