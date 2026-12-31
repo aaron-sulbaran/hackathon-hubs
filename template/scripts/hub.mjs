@@ -1185,7 +1185,7 @@ COMMANDS.who = {
 export function renderWho(options = {}) {
   const now = options.now ?? Date.now();
   const b = loadBoard(HUB_ROOT, { now }).data;
-  if (options.json) return JSON.stringify({ people: b.people.map((person) => ({ id: person.id, pulse: person.pulses[0] ?? null, inFlight: b.items.filter((item) => item.owner === person.id && item.lane === 'in_flight').map((item) => item.id) })), overlaps: b.overlaps }, null, 2);
+  if (options.json) return safeJson({ people: b.people.map((person) => ({ id: person.id, pulse: person.pulses[0] ?? null, inFlight: b.items.filter((item) => item.owner === person.id && item.lane === 'in_flight').map((item) => item.id) })), overlaps: b.overlaps }, 2);
   const out = [];
   for (const person of b.people) {
     const pulse = person.pulses[0];
@@ -1232,7 +1232,7 @@ export function renderStatus(options = {}) {
   const questions = mine ? b.questions.filter((q) => q.for === me || q.for === 'team' || q.askedBy === me) : b.questions;
   const sessions = b.sessions;
   if (options.json) {
-    return JSON.stringify(mine ? { ...b, items, questions, sessions: b.sessions.filter((entry) => entry.by === me), activity: b.activity.filter((e) => e.by === me).slice(0, 50) } : b, null, 2);
+    return safeJson(mine ? { ...b, items, questions, sessions: b.sessions.filter((entry) => entry.by === me), activity: b.activity.filter((e) => e.by === me).slice(0, 50) } : b, 2);
   }
 
   const out = [];

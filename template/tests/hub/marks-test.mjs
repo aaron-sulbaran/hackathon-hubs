@@ -286,6 +286,18 @@ test("show keeps a post's data and text on its own lines, for every reader, and 
   const dataLine = show(itemId).split('\n').find((line) => line.includes('"nel"'));
   assert.ok(dataLine, 'no data line for the post');
   assert.deepEqual(JSON.parse(dataLine.slice(dataLine.indexOf('{'))), data);
+
+  // The tool's JSON output carries the same posts, so the same characters are escaped there too.
+  for (const args of [['status', '--json'], ['who', '--json']]) {
+    const ran = hub(cloneB, 'linus', args);
+    assert.equal(ran.code, 0, ran.stderr);
+    for (const character of [...SEPARATORS, ...STEERING]) {
+      assert.ok(!ran.stdout.includes(character), `hub ${args.join(' ')} passes U+${character.codePointAt(0).toString(16).padStart(4, '0')} through`);
+    }
+    assert.doesNotThrow(() => JSON.parse(ran.stdout), `hub ${args.join(' ')} no longer prints JSON`);
+  }
+  const whole = JSON.parse(hub(cloneB, 'linus', ['status', '--json']).stdout);
+  assert.ok(whole.activity.some((entry) => entry.id === event.id && entry.text === event.text), 'the post comes back as it was stored');
 });
 
 test('show prints true and false, and names who asked or proposed with the mark, not a raw channel word', () => {
