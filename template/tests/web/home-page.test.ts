@@ -183,6 +183,11 @@ describe("the home page's markup", () => {
     expect(latestPosts).toMatch(/\{posts\.length > 0 && \(\s*<Link className="plain" href=\{ALL_POSTS\.href\}>\s*\{ALL_POSTS\.label\}\s*<\/Link>\s*\)\}/);
     // The second six that "Show older" opened are gone from this page: the older posts are on the page of all posts.
     for (const gone of ["Show older", "postsAfter"]) expect(source).not.toContain(gone);
+    // Nothing folds the link away again: after the list, the part holds no block that opens.
+    expect(latestPosts.slice(latestPosts.indexOf('id="feed"'))).not.toContain("<details");
+    expect(latestPosts).toContain('id="feed"');
+    // The styles that drew the opened second six went with it.
+    for (const gone of ["#posts > details", "#feed:has("]) expect(read(STYLES)).not.toContain(gone);
     expect(read("app/(hub)/page.tsx")).not.toMatch(/older=\{/);
     expect(source).not.toContain("Whole schedule");
     for (const words of ["No schedule yet", "Nothing left on the schedule", "Not filled in yet"]) expect(source).not.toContain(words);

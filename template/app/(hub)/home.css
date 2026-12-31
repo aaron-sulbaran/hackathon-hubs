@@ -140,11 +140,10 @@ html:has(.hub) { scroll-behavior: smooth; }
 /* "No dates yet" is words only, so it starts at the edge, and its key keeps off the line above. */
 .hub .left em:first-child { padding-left: 0; }
 .hub .when .press { margin-top: 12px; }
-/* "Show all 5" and "Show older": once open, the rows read as one list. The label goes and the line between the rows comes back.
+/* "Show all 5": once open, the rows read as one list. The label goes and the line between the rows comes back.
    With the keyboard the label stays in sight while it has the focus, and the next stop is the first new row. */
-.hub #needs > details[open] > summary:not(:focus-visible), .hub #posts > details[open] > summary:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.hub #needs > details[open] > summary:not(:focus-visible) { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .hub #list:has(+ details[open]) > .need:last-child { border-bottom: 1px solid var(--line); padding-bottom: 18px; }
-.hub #feed:has(+ details[open]) > li:last-child { border-bottom: 1px solid var(--line); }
 /* The quiet line that says the board cannot save, between the heading and the list. */
 .hub #needs > .meta, .hub #needs > noscript > .meta { margin-top: 12px; }
 
