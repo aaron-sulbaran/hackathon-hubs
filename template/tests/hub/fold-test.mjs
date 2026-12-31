@@ -61,6 +61,14 @@ test('item lifecycle: add, claim, update, note, comment, block, done', () => {
     const blocked = foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: given })], team, { now: NOW }).items[0];
     assert.equal(blocked.needs, expected, `needs ${JSON.stringify(given)}`);
   }
+  // Whoever picks a blocked item up has it in flight: it waits on nobody any more, for them or for the first owner.
+  for (const claimer of ['ada', 'grace']) {
+    const pickedUp = foldEvents([...events, ev(6, claimer, 'item.claim', 't-aaaa', 'Feed parser')], team, { now: NOW }).items[0];
+    assert.equal(pickedUp.lane, 'in_flight', claimer);
+    assert.equal(pickedUp.owner, claimer);
+    assert.equal(pickedUp.blocker, null, `${claimer} still carries the old block`);
+    assert.equal(pickedUp.needs, null, `${claimer} still waits on someone`);
+  }
 
   events.push(ev(6, 'grace', 'item.done', 't-aaaa', 'Merged', { links: ['https://example.com/pr/1'] }));
   board = foldEvents(events, team, { now: NOW });

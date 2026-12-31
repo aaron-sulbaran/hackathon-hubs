@@ -25,6 +25,8 @@ const VERBS: Record<string, string> = {
   "script.edit": "edited the pitch script",
   "session.start": "started a session",
   "session.end": "wrapped a session",
+  "submission.mark": "marked the project as submitted",
+  "submission.clear": "took back the submitted mark",
   comment: "commented",
 };
 

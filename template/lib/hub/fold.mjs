@@ -107,6 +107,8 @@ export function foldEvents(events, team, options = {}) {
   /** Latest pulse per person per repo, keyed `${by}\u0000${repo}`. @type {Map<string, any>} */ const pulses = new Map();
   /** Events whose target did not exist yet (clock skew between machines); replayed when it appears. */
   /** @type {Map<string, any[]>} */ const waitingForRef = new Map();
+  /** The standing submitted mark: set by submission.mark, cleared by submission.clear. */
+  /** @type {{ at: string, by: string, via: string, title: string } | null} */ let submission = null;
 
   const collections = { item: items, question: questions, decision: decisions, gate: gates, session: sessions };
 
@@ -223,6 +225,9 @@ export function foldEvents(events, team, options = {}) {
         }
         target.owner = event.by;
         target.lane = 'in_flight';
+        // In flight waits on nobody: a claim that goes through lifts a block, for a new owner or the same one.
+        target.needs = null;
+        target.blocker = null;
         if (data.why) target.why = data.why;
         break;
       case 'item.update':
@@ -319,6 +324,14 @@ export function foldEvents(events, team, options = {}) {
       return;
     }
 
+    // About the whole project, not one thing on the board: a ref, if one came along, is not
+    // followed, so the mark is never held back and replayed out of time order.
+    if (event.type === 'submission.mark' || event.type === 'submission.clear') {
+      submission = event.type === 'submission.mark' ? { at: event.at, by: event.by, via: event.via, title: event.title } : null;
+      touchSession(event);
+      return;
+    }
+
     if (CREATING_TYPES[event.type]) {
       if (create(event)) {
         const waiting = waitingForRef.get(event.ref);
@@ -405,6 +418,7 @@ export function foldEvents(events, team, options = {}) {
     activity: ordered.filter((event) => event.type !== 'pulse').reverse(),
     pulses: pulseList,
     overlaps,
+    submission,
     rejected,
   };
 }

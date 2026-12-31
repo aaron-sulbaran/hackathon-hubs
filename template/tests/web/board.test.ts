@@ -124,6 +124,10 @@ describe("web event input", () => {
       expect(built.error).toBeNull();
       expect(built.data).toMatchObject({ via: "web", by: "grace", type, title: "Submitted" });
       expect(built.data?.ref).toBeUndefined();
+      // It is about the whole project and carries nothing else: whatever data the request holds is not stored.
+      const padded = buildWebEvent({ by: "grace", type, title: "Submitted", data: { lane: "done", anything: ["x"] } }, ids);
+      expect(padded.error).toBeNull();
+      expect(padded.data?.data).toEqual(built.data?.data);
     }
     const mark = buildWebEvent({ by: "grace", type: "submission.mark", title: "Submitted" }, ids).data!;
     const after = foldEvents([...events, mark], team) as unknown as Board;

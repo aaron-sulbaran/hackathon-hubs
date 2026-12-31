@@ -81,7 +81,7 @@ The samples use `@example.com` addresses and no `githubId` on purpose: an id-pre
 | type | who | ref | data | effect |
 |---|---|---|---|---|
 | `item.add` | anyone | new `t-` | `owner?`, `lane?`, `due?` (ISO with offset), `area?`, `why?` | creates an item, default lane `up_next` |
-| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`; first claim wins (below) |
+| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`, and a blocked item waits on nobody any more (`needs` and `blocker` cleared); first claim wins (below) |
 | `item.update` | anyone | item | any of `title`, `owner`, `lane`, `status`, `due`, `area` | patches the item |
 | `item.block` | anyone | item | `needs?` (person id or `team`) | lane `needs_human`, `text` says what is needed |
 | `item.done` | anyone | item | `links?` (array of urls or paths) | lane `done` |
@@ -100,6 +100,7 @@ The samples use `@example.com` addresses and no `githubId` on purpose: an id-pre
 | `session.start` | agent | new `s-` | `repo?`, `branch?`, `focus` | shows who is working on what right now |
 | `session.end` | agent | session | | closes it; `text` is a five line max summary |
 | `comment` | anyone | any id | | threaded comment on any object |
+| `submission.mark` / `submission.clear` | anyone | none | | sets or clears `submission`, the team's own mark that the project went in |
 | `pulse` | agent | none | `repo` (name, required), `branch?`, `pushed` (origin/<branch> exists and contains HEAD), `ahead`, `behind` (versus origin/main), `files` (changed since the merge-base with origin/main plus uncommitted, max 60), `pr?` (`{ number, url, state? }`), `item?` (the author's one in-flight item), `note?` (one line of intent) | state, not history: the latest per person per repo; counts for last seen; never in the activity feed |
 
 Lanes: `needs_human`, `in_flight`, `up_next`, `done`.
@@ -131,6 +132,7 @@ foldEvents(events, team) => {
   activity:  [event]            // newest first, everything except pulses
   pulses:    [{ id, by, agent, at, note, repo, branch, pushed, ahead, behind, files, pr, item }] // latest per person per repo, newest first
   overlaps:  [{ repo, file, people: [id], pulses: [{ by, branch, pushed, at, pr }] }] // files two or more people's pulses (under 4 hours old) both list
+  submission: null | { at, by, via, title } // the latest of submission.mark and submission.clear wins: a mark sets it from that event, a clear makes it null
   rejected:  [{ file, reason }] // events that failed validation, shown on the board, never thrown
 }
 ```
