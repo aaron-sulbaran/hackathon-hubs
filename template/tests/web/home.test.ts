@@ -481,6 +481,14 @@ describe("who is on what", () => {
     expect(people.map((person) => person.overlaps)).toEqual([["Same file as Grace, Linus and Hedy: app/page.tsx"], ["Same file as Ada, Linus and Hedy: app/page.tsx"], ["Same file as Ada, Grace and Hedy: app/page.tsx"], ["Same file as Ada, Grace and Linus: app/page.tsx"]]);
   });
 
+  it("tells two people with the same first name apart in the rows, as the list of names does", () => {
+    const nowMs = clockAt("02:14");
+    const twoAdas = { people: [{ id: "ada", name: "Ada Byron" }, { id: "grace", name: "Ada King" }, { id: "linus", name: "Linus Example" }] };
+    const pulses = ["linus", "grace", "ada"].map((by, index) => ev(nowMs - (9 - index) * MIN, by, "agent", "pulse", "pulse", { data: { repo: "open-late", branch: `${by}/work`, files: [`lib/${by}.ts`] } }));
+    const people = homePeople({ ...bare(nowMs), board: foldEvents(pulses, twoAdas, { now: nowMs }) as unknown as Board });
+    expect(people.map((person) => person.name)).toEqual(["Ada Byron", "Ada King", "Linus"]);
+  });
+
   it("shows one file a person has open, a shared one before the first, and says how many more there are", () => {
     const nowMs = clockAt("02:14");
     const pulse = (by: string, files: string[]) => ev(nowMs - 5 * MIN, by, "agent", "pulse", "pulse", { data: { repo: "open-late", branch: `${by}/work`, files } });
