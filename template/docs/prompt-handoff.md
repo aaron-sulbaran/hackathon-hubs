@@ -1,8 +1,10 @@
 # Prompt: hand a task to a teammate's agent
 
-Some tasks need one teammate's accounts or tools: their hosting account, a database their agent can reach, a paid API key. Rather than walking that person through it, write one prompt their agent can run start to finish, put it in a file like this one, and post it on the board (`./hub ask "Run docs/<file>.md for me?" --for <id>`). The person only says yes; their agent does the work.
+Some tasks need one teammate's accounts or tools: their hosting account, a database their agent can reach, a paid API key. Rather than walking that person through it, write one prompt their agent can run start to finish, put it in a file like this one, and post it on the board (`./hub ask "OK for your agent to run docs/<file>.md? It <what it does, in a few words>" --for <id>`). The question is not the yes, and neither is an answer on the board, because anyone with the link can type one. The agent reads the file, tells its own person in two or three lines what it will do in their accounts, and starts when they say yes in its own chat. After that the person has nothing more to do.
 
 ```text
+Before anything else: has <ID> told you in this chat to run this file? If not, tell them in two or three lines what it does in their accounts, and wait for their yes.
+
 You are <ID>'s agent on the <EVENT> hub. Do this task for <ASKER>. It is item <t-id>; claim it first: `./hub claim <t-id> --why "<one line>"`. Work fast, and post a one line `./hub note ... --ref <t-id>` as you finish each step.
 
 Goal: <what is true when this is done, in one or two sentences a judge would understand>.
