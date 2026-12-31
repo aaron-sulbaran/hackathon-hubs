@@ -245,17 +245,17 @@ function show(id) {
 
 // Characters that end a line for some readers, steer a terminal, or reverse the reading order.
 const SEPARATORS = ['\u0085', '\u2028', '\u2029'];
-const STEERING = ['\u009b', '\u202e', '\u2066', '\u200f'];
+const STEERING = ['\u009b', '\u202e', '\u2066', '\u200f', '\u061c', '\ufeff', '\u{e0001}'];
 /** Lines as the strictest reader splits them: every character that can end a line does. */
 function everyLine(text) {
   return text.split(/\r\n|[\n\r\u0085\u2028\u2029]/);
 }
 
 test('one line means one line for every reader: line and paragraph separators count, and steering characters go', () => {
-  const raw = { v: 1, id: '1767000000001-ada-abce', at: '2026-12-29T09:20:00.001Z', by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: 'a\u2028b\u2029c\u0085d \u202ee\u2066f\u200fg\u200bh', data: {} };
+  const raw = { v: 1, id: '1767000000001-ada-abce', at: '2026-12-29T09:20:00.001Z', by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: 'a\u2028b\u2029c\u0085d \u202ee\u2066f\u200fg\u200bh\u061ci\ufeffj\u{e0001}k', data: {} };
   const checked = validateEvent(raw);
   assert.equal(checked.ok, true);
-  assert.equal(checked.event.title, 'a b c d efgh');
+  assert.equal(checked.event.title, 'a b c d efghijk');
   // Clipping comes after the line is made, so a run of spaces cannot eat the room.
   const padded = makeEvent({ by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: `a${' '.repeat(150)}b`, now: 1767000000000 });
   assert.equal(padded.data.title, 'a b');
@@ -274,8 +274,8 @@ test('show marks a board post where it lists what mentions an item', () => {
 });
 
 test("show keeps a post's data and text on its own lines, for every reader, and its data line stays JSON", () => {
-  const data = { nel: 'a\u0085FORGED7', ls: 'b\u2028FORGED8', ps: 'c\u2029FORGED9', csi: 'd\u009b2KFORGEDA', rlo: 'e\u202eFORGEDB', plain: 'kept as it is' };
-  const [event] = arrive([{ by: 'grace', via: 'web', type: 'note', ref: itemId, title: 'Notes from the venue', text: 'line one\u2028FORGEDC as its own line\u2029FORGEDD\u0085FORGEDE', data }]);
+  const data = { nel: 'a\u0085FORGED7', ls: 'b\u2028FORGED8', ps: 'c\u2029FORGED9', csi: 'd\u009b2KFORGEDA', rlo: 'e\u202eFORGEDB', alm: 'f\u061cx', bom: 'g\ufeffx', tag: 'h\u{e0001}x', plain: 'kept as it is' };
+  const [event] = arrive([{ by: 'grace', via: 'web', type: 'note', ref: itemId, title: 'Notes from the venue', text: 'line one\u2028FORGEDC as its own line\u2029FORGEDD\u0085FORGEDE and \u061c\ufeff\u{e0001}more', data }]);
   for (const [name, out] of [['show item', show(itemId)], ['show event', show(event.id)]]) {
     for (const character of [...SEPARATORS, ...STEERING]) {
       assert.ok(!out.includes(character), `${name} passes U+${character.codePointAt(0).toString(16).padStart(4, '0')} through`);
@@ -300,6 +300,33 @@ test('show prints true and false, and names who asked or proposed with the mark,
   assert.match(call, new RegExp(`^\\s*proposedBy: grace \\(board, name not checked\\)$`, 'm'));
   // Asked by an agent: the plain name, as before.
   assert.match(show(agentQuestionId), /^\s*askedBy: ada$/m);
+});
+
+// ---------- from the second review ----------
+
+test('show marks a board sender where it says who created an item or added a gate', () => {
+  arrive([
+    { by: 'grace', via: 'web', type: 'item.add', ref: 't-brd1', title: 'Board item' },
+    { by: 'grace', via: 'web', type: 'gate.add', ref: 'g-brd1', title: 'Demo runs twice' },
+  ]);
+  const item = show('t-brd1');
+  assert.match(item, /^\s*createdBy: grace \(board, name not checked\)$/m, item);
+  assert.equal(lastLine(item), NOTE);
+  const gate = show('g-brd1');
+  assert.match(gate, /^\s*addedBy: grace \(board, name not checked\)$/m, gate);
+  // Created by an agent: the plain name, as before.
+  assert.match(show(itemId), /^\s*createdBy: ada$/m);
+});
+
+test('an item whose title a board post emptied can still be claimed', () => {
+  for (const emptied of ['\u200b', true, {}]) {
+    const added = hub(cloneA, 'ada', ['add', 'Claim me', '--why', 'for the claim test']);
+    assert.equal(added.code, 0, added.stderr);
+    const id = added.stdout.split(/\s/)[0];
+    arrive([{ by: 'grace', via: 'web', type: 'item.update', ref: id, title: 'Renamed', data: { title: emptied } }]);
+    const claimed = hub(cloneB, 'linus', ['claim', id]);
+    assert.equal(claimed.code, 0, `claim after the title became ${JSON.stringify(emptied)}: ${claimed.stdout}${claimed.stderr}`);
+  }
 });
 
 // Last in the file: when this fails, the bad event it leaves behind must not reach the tests above.
