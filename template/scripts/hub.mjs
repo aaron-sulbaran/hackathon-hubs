@@ -4,7 +4,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeEvent, validateEvent, eventRelPath, newRefId, clip, oneLine, refKind, LANES, TITLE_MAX, HUMAN_ONLY_TYPES, STEERING_CLASS } from '../lib/hub/schema.mjs';
 import { loadBoard, loadTeam } from '../lib/hub/load.mjs';
@@ -288,7 +288,11 @@ function projectClone(args = {}) {
     return null;
   }
   try {
-    if (realpathSync(top.out) === realpathSync(HUB_ROOT)) return null;
+    const repoTop = realpathSync(top.out);
+    const hubRoot = realpathSync(HUB_ROOT);
+    // The hub itself is not a project clone, and neither is a repo that holds the hub's folder
+    // (the template inside its source repo): that one is not the tool's to fetch or configure.
+    if (repoTop === hubRoot || hubRoot.startsWith(repoTop + sep)) return null;
   } catch {
     return null;
   }

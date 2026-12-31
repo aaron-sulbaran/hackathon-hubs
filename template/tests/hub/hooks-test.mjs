@@ -231,6 +231,11 @@ test('in a template checkout inside another repo, the hooks run no git at all an
   const doctor = run('doctor');
   assert.match(said(doctor), /sits inside another git repo/);
   assert.doesNotMatch(said(doctor), /remote reachable|push permission/);
+  // The commands that look for a project clone must not take the enclosing repo for one.
+  for (const command of ['credit', 'pre-push']) {
+    const ran = run(command);
+    assert.doesNotMatch(said(ran), /hub failed/, `${command}: ${said(ran)}`);
+  }
 
   assert.equal(ok(['rev-parse', 'main'], remote), originBefore, 'the tool pushed the enclosing repo');
   assert.equal(ok(['rev-parse', 'HEAD'], clone), headBefore, 'the tool pulled into the enclosing repo');
