@@ -5,7 +5,7 @@ import { firstName, nameToPick } from "./people";
 import { personStates, type PersonStateName } from "./person-state";
 import { finalDeadline, upcoming, type AgendaEntry } from "./playbook";
 import { latestPulses, overlapsOf, type Overlap, type Pulse } from "./pulses";
-import type { Board, Decision, HubEvent, Item, KbPage, Person, Question, Submission, Via } from "./types";
+import type { Board, Decision, Gate, HubEvent, Item, KbPage, Person, Question, Submission, Via } from "./types";
 
 // What the home page is built from: the clock, what needs a person, who is on
 // what, and the latest posts, as plain data. The page only lays it out, so the
@@ -38,6 +38,8 @@ const FROM: Record<Via, string> = { agent: "", web: "from the board", human: "by
 
 const ACCEPTED = "Accepted";
 const REJECTED = "Rejected";
+const PASSED = "Passed";
+const FAILED = "Failed";
 
 /** Whoever a sentence speaks about: told apart from a teammate with the same first name, as in the list of names. */
 function nameOf(board: Board, id: string): string {
@@ -256,11 +258,11 @@ export function homeClock(input: HomeInput): HomeClock {
 
 // ---------- needs you ----------
 
-export type NeedKind = "connect" | "blocked" | "question" | "decision" | "submitted";
+export type NeedKind = "connect" | "blocked" | "question" | "check" | "decision" | "submitted";
 
 export interface HomeNeed {
   kind: NeedKind;
-  /** The item, question or decision id; "connect" and "submitted" for the two rows with no object. */
+  /** The item, question, check or decision id; "connect" and "submitted" for the two rows with no object. */
   id: string;
   sentence: string;
   small: string;
@@ -274,6 +276,8 @@ const KEY = {
   connect: "Connect my agent",
   done: "Mark as done",
   send: "Send",
+  pass: "Pass",
+  fail: "Fail",
   accept: "Accept",
   reject: "Reject",
   submitted: "Mark as submitted",
@@ -300,10 +304,14 @@ function connectNeeds({ board, nowMs, who }: HomeInput): HomeNeed[] {
   return [{ kind: "connect", id: "connect", sentence: "Connect your coding agent to the hub.", small: "One paste, about five minutes.", field: null, keys: [KEY.connect] }];
 }
 
-function latestBlock(item: Item): HubEvent | null {
-  return item.history
-    .filter((event) => event.type === "item.block")
+function latestOf(history: HubEvent[], type: string): HubEvent | null {
+  return history
+    .filter((event) => event.type === type)
     .reduce<HubEvent | null>((latest, event) => (latest === null || Date.parse(event.at) > Date.parse(latest.at) ? event : latest), null);
+}
+
+function latestBlock(item: Item): HubEvent | null {
+  return latestOf(item.history, "item.block");
 }
 
 function blockedAtMs(item: Item): number {
@@ -371,6 +379,35 @@ function questionNeeds({ board, who, quietQuestion }: HomeInput): HomeNeed[] {
   }));
 }
 
+/** The post that marked the check ready. A check that failed can be marked again, so the latest one counts. */
+function latestReady(gate: Gate): HubEvent | null {
+  return latestOf(gate.history, "gate.propose");
+}
+
+function readySaidBy(board: Board, ready: HubEvent): string {
+  const name = nameOf(board, ready.by);
+  return `${ready.via === "agent" ? `${name}’s agent` : name} says so, ${formatTime(Date.parse(ready.at))}.`;
+}
+
+// Any person may pass or fail a check, so these rows are for everybody, whoever is chosen.
+function checkNeeds({ board }: HomeInput): HomeNeed[] {
+  return board.gates
+    .filter((gate) => gate.status === "proposed")
+    .flatMap((gate) => {
+      const ready = latestReady(gate);
+      return ready ? [{ gate, ready }] : [];
+    })
+    .sort((a, b) => Date.parse(a.ready.at) - Date.parse(b.ready.at) || byId(a.gate, b.gate))
+    .map(({ gate, ready }) => ({
+      kind: "check" as const,
+      id: gate.id,
+      sentence: `${oneLine(gate.title)} is ready to check.`,
+      small: readySaidBy(board, ready),
+      field: null,
+      keys: [KEY.pass, KEY.fail],
+    }));
+}
+
 function proposedBy(board: Board, decision: Decision): string {
   return [`Proposed by ${nameOf(board, decision.proposedBy)}.`, oneLine(decision.why)].filter(Boolean).join(" ");
 }
@@ -384,7 +421,7 @@ function decisionNeeds({ board }: HomeInput): HomeNeed[] {
 
 // The page shows the first four, so this order decides what is hidden.
 export function homeNeeds(input: HomeInput): HomeNeed[] {
-  return [...submittedNeeds(input), ...connectNeeds(input), ...blockedNeeds(input), ...questionNeeds(input), ...decisionNeeds(input)];
+  return [...submittedNeeds(input), ...connectNeeds(input), ...blockedNeeds(input), ...questionNeeds(input), ...checkNeeds(input), ...decisionNeeds(input)];
 }
 
 /** The rows that show at first, and the words of the plain button that opens the rest (null when all show). */
@@ -585,8 +622,8 @@ const POST_WORD = new Map([
   ["decision.reject", REJECTED],
   ["gate.add", "New check"],
   ["gate.propose", "Ready to check"],
-  ["gate.pass", "Passed"],
-  ["gate.fail", "Failed"],
+  ["gate.pass", PASSED],
+  ["gate.fail", FAILED],
   ["kb.update", "Handbook"],
   ["script.edit", "Pitch"],
   ["session.start", "Started"],
@@ -826,6 +863,15 @@ export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: s
   if (need.kind === "question" && key === KEY.send) {
     const post = answerPost(need.id, typed ?? "");
     return post ? { post, said: "Sent to the team." } : null;
+  }
+  if (need.kind === "check" && (key === KEY.pass || key === KEY.fail)) {
+    const gate = board.gates.find((candidate) => candidate.id === need.id);
+    if (!gate) return null;
+    const verdict = key === KEY.pass ? PASSED : FAILED;
+    const ready = latestReady(gate);
+    // When a person marked it ready, no agent is waiting to read the verdict.
+    const readBy = ready?.via === "agent" ? ` ${nameOf(board, ready.by)}’s agent reads it before its next step.` : "";
+    return { post: { type: key === KEY.pass ? "gate.pass" : "gate.fail", ref: need.id, title: clip(`${verdict}: ${oneLine(gate.title)}`, TITLE_MAX) }, said: `${verdict}.${readBy}` };
   }
   if (need.kind === "decision" && (key === KEY.accept || key === KEY.reject)) {
     const title = oneLine(board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence);
