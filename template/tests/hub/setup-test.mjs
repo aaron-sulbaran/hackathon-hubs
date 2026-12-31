@@ -1172,7 +1172,7 @@ test("an origin that is not on GitHub is named by its address, without the crede
 
   // On the helper itself: nothing that stands before the last "@" reaches the result, whatever follows it. A
   // password can hold any character, so no shape of what comes after it is trusted.
-  const secretParts = ["deploy-bot", "not-a-real-password-0001"];
+  const secretParts = ["deploy-bot", "not-a-real-password-0001", "not-a-real-token-0002"];
   const oddForms = [
     "https://deploy-bot:not-a-real-password-0001@bad host/team/hub.git",
     "https://deploy-bot:not-a-real-password-0001@/team/hub.git",
@@ -1182,6 +1182,12 @@ test("an origin that is not on GitHub is named by its address, without the crede
     "//deploy-bot:not-a-real-password-0001@example.com/team/hub.git",
     // Read as a URL, this one has the host "deploy-bot" and the port 8080, and the password is in its path.
     "https://deploy-bot:8080/not-a-real-password-0001@example.com/team/hub.git",
+    // A name that starts with a dot or a tilde is no folder: git reads these as the short form.
+    ".deploy-bot:not-a-real-password-0001@example.com:team/hub.git",
+    "~deploy-bot:not-a-real-password-0001@example.com:team/hub.git",
+    // An "@" inside a query string or a fragment, on text that is no URL.
+    "https://example.com:badport/team/hub.git?email=deploy-bot@corp.example&token=not-a-real-token-0002",
+    "git@example.com:team/hub.git#a@not-a-real-token-0002",
   ];
   assert.deepEqual(
     oddForms.map((form) => ({ form, shown: setupPure.addressWithoutCredentials(form) })).filter(({ shown }) => secretParts.some((part) => shown.includes(part))),
@@ -1662,6 +1668,8 @@ test("a failed key write is retried with the same key on the next run", async (t
   const KEY_NOT_ON_VERCEL = "The new unlock key is not on Vercel yet. Run ./hub setup first, then ./hub setup --tokens.";
   assert.equal(tokens.code, 1, `${tokens.stdout}\n${tokens.stderr}`);
   assert.ok(tokens.stderr.includes(`Setup stopped: ${KEY_NOT_ON_VERCEL}\n`), tokens.stderr);
+  // And it stops before anything happens in an account, not after the token is saved.
+  assert.deepEqual(duringTokens, []);
   assert.ok(!`${tokens.stdout}\n${tokens.stderr}`.includes("Fix that and run"), tokens.stderr);
   const dryTokens = await runSetup(box, ["--tokens", "--yes", "--dry-run"], { HUB_TOKEN: "github_pat_ONE_example_value_0001" });
   assert.equal(dryTokens.code, 0, dryTokens.stderr);
