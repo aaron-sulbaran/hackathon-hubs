@@ -577,7 +577,7 @@ export function accountActionEntries(facts) {
       saveToken();
     } else if (facts.pendingNewKey) {
       // A key that is on Vercel already goes live with this deploy: nothing is written, the link still changes.
-      add("vercel", `Vercel   deploys ${project} again`);
+      add("vercel", `Vercel   deploys ${project} again with its new key`);
       add("vercel", "         everyone has to open the new unlock link");
       saveToken();
     } else if (facts.forceDeploy || !facts.deployed || (futureRepo && !hubRepoSet) || facts.needsDeploy) {

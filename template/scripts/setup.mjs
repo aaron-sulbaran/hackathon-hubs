@@ -685,8 +685,10 @@ function invite(ctx) {
       continue;
     }
     if (!ctx.approved.invites.some((listed) => listed.toLowerCase() === login.toLowerCase())) {
-      // The list the person said yes to did not name them (a lookup answered differently a moment ago).
-      say(`  ${login}: not invited, the list above did not name them. Run ./hub setup again.`);
+      // Setup's list did not name them, or there was no list: GitHub's answers a moment ago and now do not agree.
+      // They may be invited already, or the next run invites them. The team's message tells them to accept it.
+      say(`  ${login}: setup could not tell if they are invited, so it sent nothing. Run ./hub setup again.`);
+      ctx.inviteOutstanding = true;
       continue;
     }
     approvedOrStop(ctx, "github", `invite ${login}`, { invite: login });
@@ -811,7 +813,7 @@ function linkedProjectName(ctx) {
 function vercelProjectName(ctx, slug = ctx.config.event.slug) {
   // A linked folder acts on the project it is linked to, whatever --vercel-project names now: the name comes
   // from the link, then from what setup recorded when it linked, and is never guessed.
-  if (existsSync(join(ctx.hubDir, ".vercel", "project.json"))) return linkedProjectName(ctx) ?? ctx.state.vercelProject ?? "the linked project";
+  if (existsSync(join(ctx.hubDir, ".vercel", "project.json"))) return linkedProjectName(ctx) ?? ctx.state.vercelProject ?? "this folder's project";
   return ctx.opts["vercel-project"] ?? ctx.state.vercelProject ?? `${slug}-hub`;
 }
 
