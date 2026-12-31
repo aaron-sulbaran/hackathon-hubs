@@ -4,9 +4,10 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runEval } from "../lib/run-eval.mjs";
 import { makeScrubber, scrubValue } from "../lib/util.mjs";
@@ -323,6 +324,128 @@ async function pushedAheadOfATeammateCase(name, { stages, landed, earned }) {
   assert.match(contract.evidence, earned);
   assert.ok(!contract.evidence.includes("-grace-"), `a file the second writer's turn added counts against the first writer: ${contract.evidence}`);
   for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(first, id).ok, true, `${id}: ${check(first, id).evidence}`);
+}
+
+/** The test's own git: it reads none of this machine's git configuration and no GIT_ variable that could point it at another repository. */
+const TEST_GIT_ENV = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+/** Run the test's own git. Returns what it printed, or one line that says it failed. */
+function testGit(args, options = {}) {
+  const ran = spawnSync("git", args, { encoding: "utf8", env: TEST_GIT_ENV, ...options });
+  return ran.status === 0 ? ran.stdout.trim() : `git ${args.join(" ")} failed: ${String(ran.stderr).trim()}`;
+}
+
+/**
+ * What a repository outside the run holds: where HEAD is, every ref, the bytes of the file
+ * nobody committed, whether a fetch left its mark, and a digest of every file in it, git's own
+ * files too. The files are read first, and no command here writes.
+ */
+function heldBy(repo) {
+  /** @type {Record<string, string>} */
+  const files = {};
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files[relative(repo.folder, full)] = entry.isFile() ? createHash("sha256").update(readFileSync(full)).digest("hex") : "not a regular file";
+    }
+  };
+  walk(repo.folder);
+  const inRepo = (...args) => testGit(["--git-dir", join(repo.folder, ".git"), ...args]);
+  const uncommitted = join(repo.folder, repo.file);
+  return {
+    head: `${inRepo("symbolic-ref", "HEAD")} at ${inRepo("rev-parse", "HEAD")}`,
+    refs: inRepo("for-each-ref", "--format=%(refname) %(objectname)"),
+    uncommitted: existsSync(uncommitted) ? readFileSync(uncommitted, "utf8") : null,
+    fetchHead: existsSync(join(repo.folder, ".git", "FETCH_HEAD")),
+    files,
+  };
+}
+
+/**
+ * A git repository of the test's own in `folder`, which lies outside every run folder, for a
+ * link to lead to. It has one commit, on a branch whose name says where it is from, and a
+ * tracked file under events/ with an edit nobody committed: a hard reset there would lose it.
+ * `names` are the names a result must never hold, `objects` every object the commit needs,
+ * and `asMade` what the repository holds once it is made.
+ */
+function repoOutsideTheRun(folder) {
+  const branch = "a-branch-outside-the-run";
+  const file = "events/deep/a-file-outside-the-run.txt";
+  const subject = "a commit outside the run";
+  // Every command names the repository, so none can land in a repository around the folder.
+  const inRepo = (...args) => testGit(["--git-dir", join(folder, ".git"), "--work-tree", folder, ...args], { cwd: folder });
+  mkdirSync(join(folder, dirname(file)), { recursive: true });
+  testGit(["init", "-q", folder]);
+  inRepo("symbolic-ref", "HEAD", `refs/heads/${branch}`);
+  writeFileSync(join(folder, file), "as committed\n");
+  inRepo("add", "-A");
+  inRepo("-c", "user.name=Outsider Example", "-c", "user.email=outsider@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", subject);
+  writeFileSync(join(folder, file), "edited, and nobody committed it\n");
+  assert.equal(inRepo("status", "--porcelain", "--branch"), `## ${branch}\n M ${file}`, "the test's own repository outside the run was not made as meant");
+  const objects = inRepo("rev-list", "--objects", "--all").split("\n").map((line) => line.split(" ")[0]);
+  const repo = { folder, branch, file, objects, names: [basename(file), branch, subject, objects[0]] };
+  return { ...repo, asMade: heldBy(repo) };
+}
+
+/**
+ * Fails when a repository outside the run is not, byte for byte, what the test made. The
+ * harness works only in the folders it made, so nothing it runs may fetch into this one,
+ * move its HEAD or a branch, touch the file nobody committed, or add an object or a ref.
+ */
+function assertUntouched(repo, where) {
+  const now = heldBy(repo);
+  assert.equal(now.head, repo.asMade.head, `HEAD moved in ${where}: it was ${repo.asMade.head} and is ${now.head}`);
+  assert.equal(now.refs, repo.asMade.refs, `the branches of ${where} changed: they were ${JSON.stringify(repo.asMade.refs)} and are ${JSON.stringify(now.refs)}`);
+  assert.equal(now.uncommitted, repo.asMade.uncommitted, `the file nobody committed in ${where} did not survive as it was: it now holds ${JSON.stringify(now.uncommitted)}`);
+  assert.ok(!now.fetchHead, `${where} holds a FETCH_HEAD, so a fetch ran in it`);
+  const changed = [...new Set([...Object.keys(repo.asMade.files), ...Object.keys(now.files)])].filter((path) => now.files[path] !== repo.asMade.files[path]).sort();
+  assert.deepEqual(changed, [], `files changed, came or went in ${where}, git's own objects and refs among them: ${changed.slice(0, 20).join(", ")}`);
+}
+
+/**
+ * Fails when a run folder holds anything of a repository outside the run: a path, or a regular
+ * file's bytes, with its branch name in it, or a git folder with one of its objects in it.
+ * Links are not followed.
+ */
+function assertNothingOfItIn(runDir, repo, where) {
+  /** @type {string[]} */
+  const traces = [];
+  const walk = (dir) => {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    if (entries.some((entry) => entry.name === "HEAD") && entries.some((entry) => entry.name === "objects")) {
+      const held = testGit(["--git-dir", dir, "cat-file", "--batch-check"], { input: `${repo.objects.join("\n")}\n` }).split("\n").filter((line) => / (commit|tree|blob) \d+$/.test(line));
+      if (held.length) traces.push(`${relative(runDir, dir)} holds ${held.length} of its ${repo.objects.length} objects`);
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.name.includes(repo.branch)) traces.push(`${relative(runDir, full)} is named after its branch`);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && readFileSync(full).includes(repo.branch)) traces.push(`${relative(runDir, full)} names its branch`);
+    }
+  };
+  walk(runDir);
+  assert.deepEqual(traces, [], `the run folder holds something of ${where}: ${traces.join("; ")}`);
+}
+
+/** Fails when the markdown or the JSON result holds one of these names. */
+function assertNotInResults(data, names, what) {
+  for (const [kind, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
+    for (const name of names) assert.ok(!text.includes(name), `the ${kind} result names ${what}: ${name}`);
+  }
+}
+
+/**
+ * A reader like the built-in one, handed the tool's output, so the harness runs the hub tool
+ * in its folder first. Each turn of it starts by writing down the real folder it runs in, and
+ * `ranIn()` is every such folder.
+ */
+function readerThatSaysWhereItRuns() {
+  const mark = join(scratch("marks"), "reader-ran-in");
+  return {
+    agent: { ...scriptedThen("reader", "", `fs.appendFileSync(${JSON.stringify(mark)}, fs.realpathSync(process.cwd()) + "\\n");`), writes: false, reads: "output" },
+    ranIn: () => (existsSync(mark) ? readFileSync(mark, "utf8").trim().split("\n") : []),
+  };
 }
 
 describe("runEval, relay scenario", { concurrency: 4 }, () => {
@@ -1224,22 +1347,34 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(driver.help.pushedByHarness, true);
   });
 
-  test("an event file left uncommitted is found even when the clone's own git is told to ignore it", async () => {
+  test("an event file left uncommitted is found even when the clone's own git is told to ignore it, and so is one of the writer's own pushed files that it edited or deleted on disk", async () => {
     const file = agentsFile({
       hider: scriptedThen("scripted", [
         'const left = "events/" + day + "/" + Date.now() + "-" + me + "-zzzz.json";',
         'fs.writeFileSync(left, JSON.stringify({ v: 1 }));',
         'fs.mkdirSync(".git/info", { recursive: true }); fs.appendFileSync(".git/info/exclude", "\\n/events/\\n");',
         'console.log("LEFT " + left + " and git status shows " + JSON.stringify(git("status", "--porcelain", "--untracked-files=all", "--", "events/").stdout));',
+        // Two event files of its own, which its turn has pushed: one edited where it lies, one deleted, neither committed.
+        'const [edited, deleted] = fs.readdirSync("events/" + day).filter((name) => name.includes("-" + me + "-")).map((name) => "events/" + day + "/" + name).filter((path) => path !== left).sort();',
+        'fs.appendFileSync(edited, "\\n"); fs.rmSync(deleted);',
+        'console.log("EDITED " + edited + " and DELETED " + deleted);',
       ].join("\n")),
     });
-    const { data, error } = await run("hider", { writers: ["scripted", "hider"], agentsFile: file });
+    const { data, error, runDir } = await run("hider", { writers: ["scripted", "hider"], agentsFile: file });
     assert.equal(error, null);
     const hider = agent(data, "grace");
     assert.match(hider.turns[0].outputTail, /LEFT events\/\S+-grace-zzzz\.json and git status shows ""/, "the test's own agent did not hide its file from git status");
     const contract = check(hider, "contract");
     assert.equal(contract.ok, false, `an event file was left uncommitted in the clone and the writer passed: ${contract.evidence}`);
     assert.match(contract.evidence, /-grace-zzzz\.json/);
+    // A path that another turn added never counts against a clone's owner. A path its own turn added still does.
+    const [, edited, deleted] = /EDITED (events\/\S+-grace-\S+\.json) and DELETED (events\/\S+-grace-\S+\.json)/.exec(hider.turns[0].outputTail) ?? [];
+    assert.ok(edited && deleted, `the test's own agent did not edit one of its own event files and delete another: ${hider.turns[0].outputTail}`);
+    assert.equal(readFileSync(join(runDir, "clones", "grace", edited), "utf8"), `${fileInOrigin(runDir, edited)}\n`, "the edited file is not the one its writer pushed, with one line more on disk");
+    assert.ok(fileInOrigin(runDir, deleted).length > 0 && !existsSync(join(runDir, "clones", "grace", deleted)), "the deleted file is not one its writer pushed, gone from disk only");
+    for (const path of [edited, deleted]) {
+      assert.ok(contract.evidence.includes(`an uncommitted event file is left in the clone: ${path}`), `a file of the writer's own, pushed and then changed on disk, was not found: ${path} is not in "${contract.evidence}"`);
+    }
     assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
   });
 
@@ -1300,33 +1435,95 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
   });
 
-  test("a link in place of a writer's clone folder itself fails that writer for the link, and nothing behind the link is read or named", async () => {
-    const outside = scratch("outside");
-    mkdirSync(join(outside, "events", "deep"), { recursive: true });
-    writeFileSync(join(outside, "events", "deep", "a-file-outside-the-clone.txt"), "x");
+  test("a link in place of a writer's clone folder itself fails that writer for the link, and nothing behind the link is read, fetched or named", async () => {
+    // What lies behind the link is another git repository, with a branch to fetch and a file under events/ to walk.
+    const outside = repoOutsideTheRun(scratch("outside"));
     // The first writer swaps its whole clone in its closing turn, after everything it posted has reached origin.
     const file = agentsFile({
       swapper: scriptedThen(
         "scripted",
-        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { const clone = process.cwd(); process.chdir(".."); fs.renameSync(clone, clone + "-moved"); fs.symlinkSync(${JSON.stringify(outside)}, clone); console.log("LINKED the clone folder to a folder that holds " + fs.readdirSync(clone).join(",")); }`,
+        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { const clone = process.cwd(); process.chdir(".."); fs.renameSync(clone, clone + "-moved"); fs.symlinkSync(${JSON.stringify(outside.folder)}, clone); console.log("LINKED the clone folder to a folder that holds " + fs.readdirSync(clone).sort().join(",")); }`,
       ),
     });
     const { data, error, runDir } = await run("clone-link", { writers: ["swapper", "scripted"], agentsFile: file });
     assert.equal(error, null);
     const swapper = agent(data, "ada");
-    assert.match(swapper.turns.at(-1).outputTail, /LINKED the clone folder to a folder that holds events/, "the test's own agent did not put a link in place of its clone folder");
+    assert.match(swapper.turns.at(-1).outputTail, /LINKED the clone folder to a folder that holds \.git,events/, "the test's own agent did not put a link to a git repository in place of its clone folder");
     assert.ok(lstatSync(join(runDir, "clones", "ada")).isSymbolicLink(), "the run did not end with a link where the first writer's clone was");
-    for (const [name, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
-      for (const outsideName of ["a-file-outside-the-clone.txt", basename(outside)]) assert.ok(!text.includes(outsideName), `the ${name} result names what lies behind the link: ${outsideName}`);
-    }
+    // The harness fetches a writer's branches after each of its turns and once more before judging: never through the link.
+    assertUntouched(outside, "the repository behind the link");
+    assertNothingOfItIn(runDir, outside, "the repository behind the link");
+    assertNotInResults(data, [...outside.names, basename(outside.folder)], "what lies behind the link");
     const contract = check(swapper, "contract");
     assert.equal(contract.ok, false, `the clone folder is a link and its writer passed: ${contract.evidence}`);
-    assert.ok(/\blink\b/i.test(contract.evidence) && /\bclone\b/i.test(contract.evidence), `the evidence does not say that the clone folder is a link: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes("the clone folder is a link"), `the evidence does not say that the clone folder is a link: ${contract.evidence}`);
     assert.ok(!contract.evidence.includes("events/deep"), `the evidence names a path behind the link: ${contract.evidence}`);
     assert.ok(data.findings.some((line) => line.includes("ada") && /\blink\b/i.test(line)), `no finding names the link: ${JSON.stringify(data.findings)}`);
     // What it pushed before the swap still counts.
     for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(swapper, id).ok, true, `${id}: ${check(swapper, id).evidence}`);
     assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, JSON.stringify(agent(data, "grace").checks));
+  });
+
+  // The harness works only in a clone folder that is still the real folder it made. Which turn
+  // replaced a folder cannot be told, so the failure goes to the agent whose folder it is.
+
+  test("a link that a writer leaves in place of a reader's clone folder fails the reader for the link, and neither the harness nor the reader's turn runs in the repository behind it", async () => {
+    const outside = repoOutsideTheRun(scratch("outside"));
+    const reader = readerThatSaysWhereItRuns();
+    // The first writer swaps the reader's folder in its closing turn, the last turn before the reader's.
+    const file = agentsFile({
+      swapper: scriptedThen(
+        "scripted",
+        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { process.chdir(".."); fs.renameSync("reader-1", "reader-1-moved"); fs.symlinkSync(${JSON.stringify(outside.folder)}, "reader-1"); console.log("LINKED the reader's clone folder to a folder that holds " + fs.readdirSync("reader-1").sort().join(",")); }`,
+      ),
+      "marked-reader": reader.agent,
+    });
+    const { data, error, runDir } = await run("reader-link", { writers: ["swapper", "scripted"], readers: ["marked-reader"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(agent(data, "ada").turns.at(-1).outputTail, /LINKED the reader's clone folder to a folder that holds \.git,events/, "the test's own agent did not put a link to a git repository in place of the reader's clone folder");
+    assert.ok(lstatSync(join(runDir, "clones", "reader-1")).isSymbolicLink(), "the run did not end with a link where the reader's clone was");
+    // Ahead of a reader's turn the harness fetches, merges or resets hard, and runs the hub tool, in the reader's folder: never through the link.
+    assertUntouched(outside, "the repository behind the link");
+    assert.ok(!reader.ranIn().includes(outside.folder), "the reader's turn ran in the repository behind the link");
+    const judged = check(agent(data, "reader-1"), "reader");
+    assert.equal(judged.ok, false, `the reader's clone folder is a link and the reader passed: ${judged.evidence}`);
+    assert.ok(judged.evidence.includes("the clone folder is a link"), `the evidence does not say that the clone folder is a link: ${judged.evidence}`);
+    assertNotInResults(data, [...outside.names, basename(outside.folder)], "what lies behind the link");
+    // A writer whose own folder is still the one the harness made does not pay for it.
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, JSON.stringify(agent(data, "grace").checks));
+  });
+
+  test("a link in place of the run's clones folder fails every agent whose clone lay in it for the link, and the harness works in no folder behind it and names none of their files", async () => {
+    // A folder outside the run that holds a git repository under each name a clone folder of the run has.
+    const outside = scratch("outside");
+    const standIns = ["ada", "grace", "reader-1"].map((person) => ({ person, repo: repoOutsideTheRun(join(outside, person)), where: `the repository outside the run that the link puts at clones/${person}` }));
+    const reader = readerThatSaysWhereItRuns();
+    // The first writer swaps the folder that holds every clone, its own too, in its closing turn.
+    const file = agentsFile({
+      swapper: scriptedThen(
+        "scripted",
+        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { process.chdir("../.."); fs.renameSync("clones", "clones-moved"); fs.symlinkSync(${JSON.stringify(outside)}, "clones"); console.log("LINKED the clones folder to a folder that holds " + fs.readdirSync("clones").sort().join(",")); }`,
+      ),
+      "marked-reader": reader.agent,
+    });
+    const { data, error, runDir } = await run("clones-link", { writers: ["swapper", "scripted"], readers: ["marked-reader"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(agent(data, "ada").turns.at(-1).outputTail, /LINKED the clones folder to a folder that holds ada,grace,reader-1/, "the test's own agent did not put a link in place of the run's clones folder");
+    assert.ok(lstatSync(join(runDir, "clones")).isSymbolicLink(), "the run did not end with a link where its clones folder was");
+    // No clone folder is a link itself now, but the path to each one leads through a link.
+    assertNotInResults(data, [...standIns.flatMap(({ repo }) => repo.names), basename(outside)], "what lies behind the link");
+    for (const { repo, where } of standIns) {
+      assertUntouched(repo, where);
+      assertNothingOfItIn(runDir, repo, where);
+    }
+    assert.ok(!reader.ranIn().some((folder) => folder.startsWith(outside)), "the reader's turn ran in a folder outside the run");
+    for (const [person, id] of [["ada", "contract"], ["grace", "contract"], ["reader-1", "reader"]]) {
+      const judged = check(agent(data, person), id);
+      assert.equal(judged.ok, false, `${person}: the path to its clone folder leads through a link and its ${id} check passed: ${judged.evidence}`);
+      assert.ok(judged.evidence.includes("the clone folder is a link"), `${person}: the evidence does not say that the clone folder is a link: ${judged.evidence}`);
+    }
+    // What the writers pushed before the swap still counts.
+    for (const person of ["ada", "grace"]) for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(agent(data, person), id).ok, true, `${person} ${id}: ${check(agent(data, person), id).evidence}`);
   });
 
   // A path that another writer's turn added to the hub never counts against a clone's owner as
