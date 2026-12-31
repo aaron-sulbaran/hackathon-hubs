@@ -406,6 +406,9 @@ describe("needs you", () => {
     const checkOf = (events: HubEvent[]) => homeNeeds(connected(nowMs, events)).find((need) => need.kind === "check");
     // A check without criteria (older data) says only who and when. A title that ends its own sentence keeps its mark.
     expect(checkOf([add([]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.");
+    // A criterion with nothing in it is no criterion: it adds no full stop of its own.
+    expect(checkOf([add(["", "   "]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.");
+    expect(checkOf([add(["Wifi off", "   "]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM. Look for: Wifi off.");
     expect(checkOf([add([], "Does the demo run without network?"), ready])?.sentence).toBe("Ready to check: Does the demo run without network?");
     // A criterion typed over several lines stands in one. Many long ones are cut between words, counted from "Look for:".
     expect(checkOf([add(["Wifi off,\n  the whole demo"]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM. Look for: Wifi off, the whole demo.");
