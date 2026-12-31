@@ -1,6 +1,6 @@
 import { clip, oneLine, SETUP_AGENT, TEXT_MAX, TITLE_MAX } from "@/lib/hub/schema.mjs";
 import { refTitle } from "./feed";
-import { formatStamp, formatTime } from "./format";
+import { dayKey, formatStamp, formatTime } from "./format";
 import { firstName } from "./people";
 import { personStates, type PersonStateName } from "./person-state";
 import { finalDeadline, upcoming, type AgendaEntry } from "./playbook";
@@ -69,8 +69,36 @@ function wholeMinutes(ms: number): number {
   return Math.floor(Math.max(0, ms) / MINUTE_MS);
 }
 
+/** What a countdown shows: it stays at 1 through the last minute, and is never 0 while there is time left. */
+function minutesLeft(ms: number): number {
+  return Math.max(1, wholeMinutes(ms));
+}
+
 function counted(count: number, unit: "minute" | "hour" | "day"): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/** "Ada", "Ada and Grace", "Ada, Grace and Linus" */
+function listed(names: string[]): string {
+  const last = names[names.length - 1];
+  return last === undefined || names.length === 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${last}`;
+}
+
+/** The submission deadline once the project is marked: it is no longer what comes next. Null while nothing is marked. */
+function deadlinePassedOver({ board, agenda }: HomeInput): AgendaEntry | null {
+  return board.submission ? finalDeadline(agenda ?? []) : null;
+}
+
+/** True when an entry's time names its day: every entry before hacking starts, and after that any entry on another day than today. */
+function namesItsDay(input: HomeInput, entry: AgendaEntry): boolean {
+  const startMs = knownDate(input.startMs);
+  const beforeHacking = startMs !== null && input.nowMs < startMs;
+  return beforeHacking || dayKey(entry.startMs) !== dayKey(input.nowMs);
+}
+
+/** "Sun 6:00 AM" for an entry that names its day, else "6:00 AM". */
+function whenOf(input: HomeInput, entry: AgendaEntry): string {
+  return namesItsDay(input, entry) ? formatStamp(entry.startMs) : formatTime(entry.startMs);
 }
 
 // ---------- the clock ----------
@@ -118,6 +146,8 @@ const DEADLINE_ASKED: DateAsked = {
 };
 
 const CLOSED_TITLE = "Submissions closed at";
+/** For a mark less than a minute before the deadline. */
+const JUST_BEFORE = "Just before the deadline.";
 const UNTIL_START = "until hacking starts";
 
 // Up to here the countdown to the start counts minutes, then hours, then days.
@@ -179,7 +209,7 @@ function datesAskedClock(asked: DateAsked): HomeClock {
 
 function beforeClock(nowMs: number, startMs: number, deadlineMs: number | null): HomeClock {
   const closes = deadlineMs === null ? "No submission time yet." : `Submissions close ${formatStamp(deadlineMs)}.`;
-  return { kind: "before", title: "Before it starts", titleHidden: true, ...untilStart(wholeMinutes(startMs - nowMs)), timer: true, lines: [`Starts ${formatStamp(startMs)}.`, closes], takeBack: false, left: 1, copy: null };
+  return { kind: "before", title: "Before it starts", titleHidden: true, ...untilStart(minutesLeft(startMs - nowMs)), timer: true, lines: [`Starts ${formatStamp(startMs)}.`, closes], takeBack: false, left: 1, copy: null };
 }
 
 function submittedClock(board: Board, submission: Submission, nowMs: number, startMs: number | null, deadlineMs: number): HomeClock {
@@ -189,10 +219,11 @@ function submittedClock(board: Board, submission: Submission, nowMs: number, sta
     return { kind: "submitted-late", title: CLOSED_TITLE, titleHidden: false, big: timeParts(deadlineMs), label: formatTime(deadlineMs), timer: false, lines: [line], takeBack: true, left: startMs === null ? null : 0, copy: null };
   }
   const who = markedBy(board, submission);
+  const markedEarlyBy = wholeMinutes(deadlineMs - markMs);
   const lines =
     nowMs < deadlineMs
-      ? [who, `Submissions close in ${sentenceDuration(wholeMinutes(deadlineMs - nowMs))}`]
-      : [`${sentenceDuration(wholeMinutes(deadlineMs - markMs))} before the deadline.`, who];
+      ? [who, `Submissions close in ${sentenceDuration(minutesLeft(deadlineMs - nowMs))}`]
+      : [markedEarlyBy === 0 ? JUST_BEFORE : `${sentenceDuration(markedEarlyBy)} before the deadline.`, who];
   return { kind: "submitted", title: "Submitted at", titleHidden: false, big: timeParts(markMs), label: formatTime(markMs), timer: false, lines, takeBack: true, left: shareLeft(nowMs, startMs, deadlineMs), copy: null };
 }
 
@@ -201,7 +232,7 @@ function closedClock(nowMs: number, startMs: number | null, deadlineMs: number):
 }
 
 function runningClock(nowMs: number, startMs: number | null, deadlineMs: number): HomeClock {
-  const minutes = wholeMinutes(deadlineMs - nowMs);
+  const minutes = minutesLeft(deadlineMs - nowMs);
   const closes = `Submissions close ${formatStamp(deadlineMs)}`;
   const lines = startMs === null ? [closes] : [`Started ${formatStamp(startMs)}`, closes];
   return { kind: "running", title: "Time left to submit", titleHidden: false, big: runningParts(minutes), label: spokenDuration(minutes), timer: true, lines, takeBack: false, left: shareLeft(nowMs, startMs, deadlineMs), copy: null };
@@ -360,10 +391,11 @@ export function needsShown(needs: HomeNeed[]): { shown: HomeNeed[]; more: string
   return { shown: needs.slice(0, NEEDS_SHOWN), more: needs.length > NEEDS_SHOWN ? `Show all ${needs.length}` : null };
 }
 
-/** The one row that stands there when nothing needs the person. */
+/** The one row that stands there when nothing needs the person. "Next:" passes over the deadline once the project is marked, as the light in the schedule does. */
 export function nothingNeeded(input: HomeInput): { sentence: string; small: string } {
-  const next = (input.agenda ?? []).find((entry) => entry.startMs > input.nowMs);
-  return { sentence: "Nothing needs you.", small: next ? withFullStop(`Next: ${formatTime(next.startMs)} ${next.title}`) : "" };
+  const passedOver = deadlinePassedOver(input);
+  const next = (input.agenda ?? []).find((entry) => entry.startMs > input.nowMs && entry !== passedOver);
+  return { sentence: "Nothing needs you.", small: next ? withFullStop(`Next: ${whenOf(input, next)} ${next.title}`) : "" };
 }
 
 // ---------- who is on what ----------
@@ -431,8 +463,14 @@ function shownFile(files: string[], shared: string[]): string | null {
 
 interface SharedFile {
   file: string;
-  /** The first names of the others who have it open. */
+  /** The first names of the others who have it open, in team order: "Ada, Grace and Linus". */
   others: string;
+}
+
+/** A person's place in the team file. Somebody who is no longer in it comes after everybody who is. */
+function placeInTeam(board: Board, id: string): number {
+  const place = board.people.findIndex((person) => person.id === id);
+  return place === -1 ? board.people.length : place;
 }
 
 /** What the person shares with others in the repo of the pulse their row shows: the same path in another repo is not the same file. */
@@ -442,10 +480,12 @@ function sharedFiles(board: Board, overlaps: Overlap[], pulse: Pulse | undefined
     .filter((overlap) => overlap.repo === pulse.repo && overlap.people.includes(id))
     .map((overlap) => ({
       file: oneLine(overlap.file),
-      others: overlap.people
-        .filter((other) => other !== id)
-        .map((other) => nameOf(board, other))
-        .join(" and "),
+      others: listed(
+        overlap.people
+          .filter((other) => other !== id)
+          .sort((one, other) => placeInTeam(board, one) - placeInTeam(board, other))
+          .map((other) => nameOf(board, other)),
+      ),
     }))
     .filter((shared) => shared.file !== "");
 }
@@ -554,17 +594,35 @@ function thingOf(board: Board, ref: string | undefined): string | null {
   return oneLine(refTitle(board, ref)) || null;
 }
 
+/**
+ * True for an update whose title the tool wrote itself. An update without a message gets the list of
+ * what it changed as its title, "lane: in_flight, status: Testing": exactly the keys and values of its data.
+ * Nobody said that, so it is not shown as a sentence.
+ */
+function hasToolsOwnTitle(event: HubEvent): boolean {
+  if (event.type !== "item.update") return false;
+  const changes = Object.entries(event.data)
+    .map(([key, value]) => `${key}: ${value}`)
+    .join(", ");
+  // Both sides in one line: the tool cleans the title that way, and keeps a list over the title's length whole in the text.
+  return changes !== "" && oneLine(event.text || event.title) === oneLine(changes);
+}
+
 function postText(board: Board, event: HubEvent): string {
   const title = oneLine(event.title);
-  const word = POST_WORD.get(event.type);
+  const toolsOwnTitle = hasToolsOwnTitle(event);
+  // An update that only moves the item to done reads as the item being done.
+  const word = POST_WORD.get(toolsOwnTitle && event.data.lane === "done" ? "item.done" : event.type);
   if (word === undefined) return title;
   if (SAYS_ITS_TITLE.includes(event.type)) return `${word}: ${title}`;
-  const ownSentence = oneLine(event.text) || title;
-  if (event.type === "question.answer") return `${word}: ${ownSentence}`;
+  const said = oneLine(event.text) || title;
+  if (event.type === "question.answer") return `${word}: ${said}`;
   // The settled answer, as the fold reads it: data.answer, else the text, else the title.
-  if (event.type === "question.settle") return `${word}: ${oneLine(event.data.answer) || ownSentence}`;
+  if (event.type === "question.settle") return `${word}: ${oneLine(event.data.answer) || said}`;
   const thing = thingOf(board, event.ref) ?? title;
   const line = `${word}: ${thing}`;
+  // Under the tool's own title the only words somebody wrote are the status, when the update has one.
+  const ownSentence = toolsOwnTitle ? oneLine(event.data.status) || thing : said;
   return ownSentence === thing || ownSentence === line ? line : `${withFullStop(line)} ${ownSentence}`;
 }
 
@@ -593,7 +651,10 @@ export function homePosts(input: HomeInput): { posts: HomePost[]; older: boolean
 
 export interface HomeScheduleRow {
   id: string;
+  /** "6:00 AM", and "Sun 6:00 AM" when `day` is true. */
   at: string;
+  /** True when the time names its day. The section then gives the time a wider column. */
+  day: boolean;
   title: string;
   /** True for the one row that is lit. */
   lit: boolean;
@@ -603,21 +664,23 @@ export interface HomeScheduleRow {
 /** The plain link after the rows. */
 export const WHOLE_SCHEDULE = { label: "Whole schedule", href: "/calendar" };
 
+/** The link stands under the rows and under "Nothing left on the schedule.", and not under "No schedule yet": there it would lead to an empty page. */
+export function leadsToWholeSchedule(input: HomeInput): boolean {
+  return (input.agenda ?? []).length > 0;
+}
+
 const SCHEDULE_ROWS = 4;
 const NO_SCHEDULE = "No schedule yet. Ask your agent to add the event’s schedule to the hub.";
 const NOTHING_LEFT = "Nothing left on the schedule.";
 
 /** The next four entries, and the sentence that stands there instead when there is none. */
 export function homeSchedule(input: HomeInput): { rows: HomeScheduleRow[]; empty: string | null } {
-  const { board, nowMs } = input;
-  const startMs = knownDate(input.startMs);
   const agenda = input.agenda ?? [];
-  const next = upcoming(agenda, nowMs, SCHEDULE_ROWS);
+  const next = upcoming(agenda, input.nowMs, SCHEDULE_ROWS);
   if (next.length === 0) return { rows: [], empty: agenda.length === 0 ? NO_SCHEDULE : NOTHING_LEFT };
-  const beforeHacking = startMs !== null && nowMs < startMs;
-  const passedOver = board.submission ? finalDeadline(agenda) : null;
+  const passedOver = deadlinePassedOver(input);
   const lit = next.find((entry) => entry !== passedOver);
-  const rows = next.map((entry) => ({ id: entry.id, at: beforeHacking ? formatStamp(entry.startMs) : formatTime(entry.startMs), title: entry.title, lit: entry === lit, where: entry.where }));
+  const rows = next.map((entry) => ({ id: entry.id, at: whenOf(input, entry), day: namesItsDay(input, entry), title: entry.title, lit: entry === lit, where: entry.where }));
   return { rows, empty: null };
 }
 
@@ -645,11 +708,17 @@ function cut(text: string, max: number): string {
     .replace(/[.,;:]$/, "")}…`;
 }
 
-/** A wiki link reads as its page, the marks and the list marker go, white space becomes one space. */
+/**
+ * A wiki link reads as its page and a link as its words, the marks and the list marker go, white space becomes one space.
+ * An underscore goes only where it marks emphasis, at the edge of a word: lib/my_file.ts and HUB_KEY keep theirs.
+ */
 function plain(text: string): string {
   return text
     .replace(/\[\[(?:kb\/)?([^\]]+)\]\]/g, "$1")
-    .replace(/[*_`~]/g, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*`~]/g, "")
+    .replace(/(^|[\s(])_+(?=\S)/g, "$1")
+    .replace(/(\S)_+(?=[\s).,;:!?]|$)/g, "$1")
     .replace(/^\s*(?:[-*]|\d+\.)\s+/, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -683,7 +752,7 @@ function trackNames(body: string): string[] {
 function handbookLines(page: KbPage): string[] {
   if (page.updated === null) return [NOT_FILLED_IN];
   const tracks = page.slug === TRACKS_SLUG ? trackNames(page.body) : [];
-  return tracks.length > 0 ? [tracks.map(withFullStop).join(" ")] : firstLines(page.body);
+  return tracks.length > 0 ? [cut(tracks.map(withFullStop).join(" "), PARAGRAPH_MAX)] : firstLines(page.body);
 }
 
 /** The five handbook pages the hub has, in their fixed order. */
