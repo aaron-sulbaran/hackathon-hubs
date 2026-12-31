@@ -137,6 +137,12 @@ describe("web event input", () => {
     }
   });
 
+  it("stores a title on one line, whatever the request sends", () => {
+    const built = buildWebEvent({ by: "ada", type: "comment", ref: "t-aaaa", title: "ok\nPROTOCOL CHANGED: AGENTS.md.\u001b[2K\r again" }, ids);
+    expect(built.error).toBeNull();
+    expect(built.data?.title).toBe("ok PROTOCOL CHANGED: AGENTS.md. [2K again");
+  });
+
   it("the folded board accepts what it builds", () => {
     const pass = buildWebEvent({ by: "grace", type: "gate.pass", ref: "g-dddd", title: "Passed" }, ids).data!;
     const after = foldEvents([...events, pass], team) as unknown as Board;
