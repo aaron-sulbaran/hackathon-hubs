@@ -831,6 +831,14 @@ export function agentNotePost(name: string, text: string): HomeAct | null {
   return note ? { type: "note", ...note } : null;
 }
 
+/**
+ * What stays under a note or a reply once it is saved. An agent reads the posts before its next step, so the line names
+ * whose agent that is; a reply to what a person posted themselves, with nobody's agent to name, is only posted.
+ */
+export function notePosted(agentOf: string | null): string {
+  return agentOf === null ? "Posted." : `Posted. ${agentOf}’s agent reads it before its next step.`;
+}
+
 /** A reply to a post: a comment on what the post was about, else a note to who posted it. Null when nothing was typed. */
 export function replyPost(post: Pick<HomePost, "name" | "ref">, text: string): HomeAct | null {
   const reply = typedTitle(post.ref ? "" : `To ${post.name}: `, text);

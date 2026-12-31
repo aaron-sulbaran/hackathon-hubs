@@ -1,9 +1,12 @@
+import { oneLine } from "@/lib/hub/schema.mjs";
 import { homePosts, NO_POSTS, type HomeInput, type HomePost } from "@/lib/web/home";
 import type { HubEvent } from "@/lib/web/types";
 import { NoteForm } from "./Keys";
 
 // "Latest posts": the newest six, each a row that opens to the rest of the post
 // and a reply. Whatever a post says is its author's text and is shown as text.
+// There is no reply under your own posts or your agent's: to your own agent you
+// speak in its chat, and a form here would promise that it acts on the note.
 
 /** The posts that come after the last one shown, in the same words, from the same function. */
 function postsAfter(input: HomeInput, last: HomePost | undefined): HomePost[] {
@@ -13,8 +16,11 @@ function postsAfter(input: HomeInput, last: HomePost | undefined): HomePost[] {
   return homePosts({ ...input, board: { ...input.board, activity: input.board.activity.slice(place + 1) } }).posts;
 }
 
-function PostRow({ post, event }: { post: HomePost; event: HubEvent | undefined }) {
+function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undefined; who: string | null }) {
   const branch = event?.data.branch;
+  const own = event !== undefined && event.by === who;
+  // The row's line is built from the post's text in one line. When it holds all of it, the text is not said again.
+  const saidInTheLine = post.text.includes(oneLine(event?.text));
   return (
     <li>
       <details>
@@ -29,10 +35,10 @@ function PostRow({ post, event }: { post: HomePost; event: HubEvent | undefined 
         </summary>
         <div className="more">
           {post.about !== null && !post.text.includes(post.about) && <p>{post.about}</p>}
-          {event?.text && <p>{event.text}</p>}
+          {event?.text && !saidInTheLine && <p>{event.text}</p>}
           {typeof branch === "string" && <p className="code">{branch}</p>}
           {event?.via === "web" && <p className="meta">Posted from the board, which doesn’t check who is typing.</p>}
-          <NoteForm id={`reply-${post.id}`} label={`Reply to ${post.by}`} send="Send" note={{ kind: "reply", post: { name: post.name, ref: post.ref } }} />
+          {!own && <NoteForm id={`reply-${post.id}`} label={`Reply to ${post.by}`} send="Send" note={{ kind: "reply", post: { name: post.name, ref: post.ref }, toAgent: event?.via === "agent" }} />}
         </div>
       </details>
     </li>
@@ -47,7 +53,7 @@ export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePo
       <h2 id="h-posts">Latest posts</h2>
       <ul className="rows" id="feed">
         {posts.map((post) => (
-          <PostRow key={post.id} post={post} event={eventOf.get(post.id)} />
+          <PostRow key={post.id} post={post} event={eventOf.get(post.id)} who={input.who} />
         ))}
         {posts.length === 0 && (
           <li>
@@ -60,7 +66,7 @@ export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePo
           <summary className="plain">Show older</summary>
           <ul className="rows">
             {olderPosts.map((post) => (
-              <PostRow key={post.id} post={post} event={eventOf.get(post.id)} />
+              <PostRow key={post.id} post={post} event={eventOf.get(post.id)} who={input.who} />
             ))}
           </ul>
         </details>

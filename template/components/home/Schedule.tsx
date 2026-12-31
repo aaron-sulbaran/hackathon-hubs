@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { WHOLE_SCHEDULE, type HomeScheduleRow } from "@/lib/web/home";
 
-// "Schedule": the next four entries, the one that is on now lit. Before hacking
-// starts each time carries its day, and the section says so with the class "days".
-// A row with a place opens to it.
+// "Schedule": the next four entries, the one that is on now lit. As soon as one
+// time names its day the section says so with the class "days", which gives every
+// time the wider column. A row with a place opens to it.
 
-export function Schedule({ rows, empty, days }: { rows: HomeScheduleRow[]; empty: string | null; days: boolean }) {
+export function Schedule({ rows, empty, whole }: { rows: HomeScheduleRow[]; empty: string | null; whole: boolean }) {
+  const days = rows.some((row) => row.day);
   return (
     <section id="schedule" aria-labelledby="h-sched" className={days ? "days" : undefined}>
       <h2 id="h-sched">Schedule</h2>
@@ -36,7 +37,7 @@ export function Schedule({ rows, empty, days }: { rows: HomeScheduleRow[]; empty
           </li>
         )}
       </ul>
-      {rows.length > 0 && (
+      {whole && (
         <Link className="plain" href={WHOLE_SCHEDULE.href}>
           {WHOLE_SCHEDULE.label}
         </Link>

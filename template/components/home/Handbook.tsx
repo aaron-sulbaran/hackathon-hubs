@@ -15,9 +15,11 @@ export function Handbook({ rows }: { rows: HomeHandbookRow[] }) {
             <details>
               <summary>{row.label}</summary>
               <div className="more">
-                {row.lines.map((line, index) => (
-                  <p key={index}>{line}</p>
-                ))}
+                <ul>
+                  {row.lines.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
                 <Link className="plain" href={`/kb/${row.slug}`}>
                   Open the page
                 </Link>

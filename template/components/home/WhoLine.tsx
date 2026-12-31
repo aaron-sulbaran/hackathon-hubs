@@ -5,9 +5,11 @@ import { useEffect, useRef, useTransition } from "react";
 import { useHub } from "@/components/HubContext";
 
 // The header's second line says who the page is built for. Pressing it opens the
-// list of people in place. Choosing one saves the choice, closes the list, puts
-// the focus back on the line and asks the server for the page again. It is not a
-// login: it only says whose name goes on what is posted from this device.
+// list of people in place, over the page. Choosing one saves the choice, closes
+// the list, puts the focus back on the line and asks the server for the page
+// again. Escape closes the list too, and so does moving on to something else on
+// the page. It is not a login: it only says whose name goes on what is posted
+// from this device.
 
 export interface WhoRow {
   id: string;
@@ -44,6 +46,15 @@ export function WhoLine({ line, who, people }: { line: string; who: string | nul
       ref={list}
       onToggle={(event) => {
         if (!event.currentTarget.open) setPickerOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !event.currentTarget.open) return;
+        event.currentTarget.open = false;
+        secondLine.current?.focus();
+      }}
+      onBlur={(event) => {
+        // The focus went to something outside the list. With nothing named it only left the window, and the list stays.
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
       }}
     >
       <summary ref={secondLine}>

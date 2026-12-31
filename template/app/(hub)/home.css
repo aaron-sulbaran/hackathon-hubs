@@ -123,6 +123,39 @@ html:has(.hub) { scroll-behavior: smooth; }
 .hub .note .field { flex: 1 1 180px; width: auto; min-width: 0; }
 .hub .said { margin-top: 10px; font-weight: 600; }
 
+/* ---------- from the design session's look at the built page ---------- */
+/* The wide cut. "wdth" 100 on .hub is inherited and beats font-stretch, so the width is said again here, on a line of its own. */
+.hub h1, .hub h2, .hub .left, .hub #event { font-weight: 780; font-variation-settings: "wdth" 112; }
+/* A time that names its day needs the wide column on a row that does not open too, also on a phone. */
+.hub .days .rows .flat { grid-template-columns: 104px minmax(0, 1fr) 20px; }
+@media (max-width: 760px) { .hub .days .rows .flat { grid-template-columns: 96px minmax(0, 1fr) 16px; } }
+/* A plain link or line that opens: as high to press as a plain key, its words in line with the text above, no triangle. */
+.hub a.plain, .hub summary.plain { display: inline-flex; align-items: center; margin-left: -4px; list-style: none; }
+.hub .book .more li + li { margin-top: 6px; }
+/* The quiet line that says the board cannot save, between the heading and the list. */
+.hub #needs > .meta { margin-top: 12px; }
+
+/* "As Ada" in the header: the line opens the list of people under it, over the page. */
+.hub .bar .who-us > span { position: relative; }
+.hub .bar .who-us summary { display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; position: relative; }
+.hub .bar .who-us summary::before { content: ""; position: absolute; inset: -22px -12px -8px 0; }
+.hub .bar .who-us summary::after { content: ""; width: 6px; height: 6px; margin-top: -3px; border: solid var(--quiet); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.hub .bar .who-us details[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
+.hub .bar .who-us .rows { position: absolute; z-index: 6; top: calc(100% + 10px); left: 0; width: max-content; min-width: 260px; max-width: min(420px, calc(100vw - 2 * var(--gutter))); max-height: min(420px, 70svh); overflow-y: auto; margin: 0; padding: 4px 0; background: var(--raise); border: 1px solid var(--line); border-radius: 3px; }
+.hub .bar .who-us .rows .plain { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 48px; padding: 12px 16px; text-align: left; text-decoration: none; }
+.hub .bar .who-us .rows .plain small { flex: 1; font-size: 15px; }
+.hub .bar .who-us .rows .plain span { margin-left: auto; font-size: 15px; color: var(--quiet); }
+@media (hover: hover) { .hub .bar .who-us .rows .plain:hover { background: var(--line); } }
+@media (max-width: 760px) { .hub .bar .who-us .rows { left: -46px; } }
+
+/* A key, a plain key and a field that cannot save. After the hover rules on purpose: before them a greyed key turns white under the mouse.
+   Not built from --field, or a key would look like something to type in. */
+.hub .press:disabled, .hub .press.dark:disabled { background: var(--raise); color: var(--quiet); box-shadow: inset 0 0 0 1px var(--line); transform: none; cursor: default; }
+.hub .plain:disabled { color: var(--quiet); text-decoration: none; cursor: default; }
+.hub .field:disabled, .hub .field:disabled:hover { background: none; border-color: var(--line); color: var(--quiet); }
+/* Without a script a key and a field do nothing, so they are not shown. */
+@media (scripting: none) { .hub button, .hub .note { display: none; } }
+
 @media (max-width: 1080px) and (min-width: 761px) { .hub .bar { flex-wrap: wrap; gap: 6px 24px; } .hub .bar nav { order: 3; width: 100%; margin-left: -12px; } }
 @media (max-width: 980px) { .hub .grid { background: none; } .hub .grid > section, .hub .grid > #work, .hub .grid > #schedule, .hub .grid.early > #schedule { float: none; width: auto; } .hub .grid > section + section { border-top: 1px solid var(--line); } }
 @media (max-width: 760px) {
@@ -173,7 +206,7 @@ html:has(.hub) { scroll-behavior: smooth; }
 .hub.flat .switch::after { content: ""; position: absolute; left: 21%; top: 30%; width: 54%; height: 36%; border-radius: 3px; background: linear-gradient(var(--lamp), var(--lamp)) 50% 50% / 56% 4px no-repeat, #161513; }
 .hub.flat .switch.needs { --lamp: #FF6A00; } .hub.flat .switch.on, .hub.flat .follow input:checked ~ .switch { --lamp: var(--live-core); }
 
-/* ---------- this page's own six rules, not in the design's stylesheets ---------- */
+/* ---------- this page's own five rules, not in the design's stylesheets ---------- */
 /* The page's own color behind it, so nothing lighter shows past its edges. */
 html:has(.hub) { background: #1F1F1D; }
 /* The older pages mark a link's landing place with a flash; a tab press here must not set it off. */
@@ -183,5 +216,3 @@ html:has(.hub) { background: #1F1F1D; }
 .hub .team .same .code { color: inherit; }
 /* Where a post came from, quiet beside the name. */
 .hub .rows .from { color: var(--quiet); font-weight: 400; }
-/* A key that cannot be pressed. Provisional: the design says grey keys and gives no values. */
-.hub .press:disabled { background: var(--field); color: var(--quiet); box-shadow: none; cursor: default; }

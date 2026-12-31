@@ -4,7 +4,9 @@ import { NoteForm } from "./Keys";
 
 // "Who is on what": one row a person, with the drawn strip down the side, one
 // outlet to a row. A row opens to what the person is here for, every file their
-// agent has open, their newest post, and a note for their agent.
+// agent has open, their newest post, and a note for their agent. Your own row has
+// no note, and neither has the row of somebody whose agent is not connected:
+// to your own agent you speak in its chat, and nobody would read the other.
 
 /** The person's newest post, in the words the list of posts would use for it. */
 function newestPostOf(input: HomeInput, id: string): HomePost | null {
@@ -26,6 +28,7 @@ function SameFile({ line }: { line: string }) {
 
 function PersonRow({ input, person, focus }: { input: HomeInput; person: HomePerson; focus: string | null }) {
   const connected = person.state !== "none";
+  const own = person.id === input.who;
   const newest = connected ? newestPostOf(input, person.id) : null;
   return (
     <li data-state={person.state} data-who={person.name}>
@@ -66,7 +69,7 @@ function PersonRow({ input, person, focus }: { input: HomeInput; person: HomePer
                   Last post, {newest.at}: “{newest.text}”
                 </p>
               )}
-              <NoteForm id={`note-${person.id}`} label={`Note for ${person.name}’s agent`} send="Send" note={{ kind: "agent", name: person.name }} />
+              {!own && <NoteForm id={`note-${person.id}`} label={`Note for ${person.name}’s agent`} send="Send" note={{ kind: "agent", name: person.name }} />}
             </>
           ) : (
             <p>

@@ -3,13 +3,14 @@ import { cookies } from "next/headers";
 import { Bar, Tabs } from "@/components/home/Bar";
 import { Clock } from "@/components/home/Clock";
 import { Handbook } from "@/components/home/Handbook";
+import { LineThatStays } from "@/components/home/Keys";
 import { Needs } from "@/components/home/Needs";
 import { Posts } from "@/components/home/Posts";
 import { Schedule } from "@/components/home/Schedule";
 import { Work } from "@/components/home/Work";
 import { isDesignReview } from "@/lib/web/design-reviews";
 import { getHub } from "@/lib/web/get-hub";
-import { headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, WHO_COOKIE, whoFrom, type HomeInput } from "@/lib/web/home";
+import { headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, leadsToWholeSchedule, WHO_COOKIE, whoFrom, type HomeInput } from "@/lib/web/home";
 import { firstName } from "@/lib/web/people";
 import { finalDeadline, hackingStart } from "@/lib/web/playbook";
 import "./home.css";
@@ -57,16 +58,19 @@ export default async function HomePage() {
   return (
     <div className="hub flat">
       <Bar eventName={config.event.name} line={line} who={who} people={team} count={needs.length} />
-      <main>
-        <Clock clock={clock} />
-        <div className={beforeTheStart ? "grid early" : "grid"}>
-          <Needs input={input} needs={needs} error={error} configError={configError} writesOff={writesOff} />
-          <Work input={input} people={people} />
-          <Posts input={input} posts={posts} older={older} />
-          <Schedule rows={schedule.rows} empty={schedule.empty} days={beforeTheStart} />
-        </div>
-        <Handbook rows={handbook} />
-      </main>
+      {/* "Take it back" is in the clock and the line it answers on is in the list, so the line goes around both. */}
+      <LineThatStays>
+        <main>
+          <Clock clock={clock} />
+          <div className={beforeTheStart ? "grid early" : "grid"}>
+            <Needs input={input} needs={needs} error={error} configError={configError} writesOff={writesOff} />
+            <Work input={input} people={people} />
+            <Posts input={input} posts={posts} older={older} />
+            <Schedule rows={schedule.rows} empty={schedule.empty} whole={leadsToWholeSchedule(input)} />
+          </div>
+          <Handbook rows={handbook} />
+        </main>
+      </LineThatStays>
       <Tabs count={needs.length} />
     </div>
   );

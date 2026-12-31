@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, needsShown, nothingNeeded, pressed, type HomeInput, type HomeNeed } from "@/lib/web/home";
 import { Count } from "./Bar";
-import { LineThatStays, NeedKeys, NoteForm, type NeedKey } from "./Keys";
+import { NeedKeys, NoteForm, SaidLine, type NeedKey } from "./Keys";
 
 // "Needs you": one row for each thing that waits for this person, the first four
 // in sight and the rest behind one plain line. What each key posts is worked out
@@ -76,35 +76,34 @@ export function Needs({ input, needs, error, configError, writesOff }: { input: 
           <Count count={needs.length} />
         </h2>
       </div>
-      <LineThatStays>
-        {writesOff !== null && <p className="meta">{CANNOT_SAVE}</p>}
-        <ul id="list">
-          {error !== null && <WrongRow sentence={CANNOT_READ} reason={error} />}
-          {configError !== null && <WrongRow sentence={CONFIG_MISTAKE} reason={configError} />}
-          {shown.map((need) => (
-            <NeedRow key={need.id} input={input} need={need} />
-          ))}
-          {nothing !== null && (
-            <li className="need">
-              <span className="switch on" aria-hidden="true"></span>
-              <p className="q">
-                {nothing.sentence}
-                {nothing.small !== "" && <small>{nothing.small}</small>}
-              </p>
-            </li>
-          )}
-        </ul>
-        {more !== null && (
-          <details>
-            <summary className="plain">{more}</summary>
-            <ul>
-              {rest.map((need) => (
-                <NeedRow key={need.id} input={input} need={need} />
-              ))}
-            </ul>
-          </details>
+      <SaidLine />
+      {writesOff !== null && <p className="meta">{CANNOT_SAVE}</p>}
+      <ul id="list">
+        {error !== null && <WrongRow sentence={CANNOT_READ} reason={error} />}
+        {configError !== null && <WrongRow sentence={CONFIG_MISTAKE} reason={configError} />}
+        {shown.map((need) => (
+          <NeedRow key={need.id} input={input} need={need} />
+        ))}
+        {nothing !== null && (
+          <li className="need">
+            <span className="switch on" aria-hidden="true"></span>
+            <p className="q">
+              {nothing.sentence}
+              {nothing.small !== "" && <small>{nothing.small}</small>}
+            </p>
+          </li>
         )}
-      </LineThatStays>
+      </ul>
+      {more !== null && (
+        <details>
+          <summary className="plain">{more}</summary>
+          <ul>
+            {rest.map((need) => (
+              <NeedRow key={need.id} input={input} need={need} />
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAct, useHub } from "@/components/HubContext";
 import type { WebEventInput } from "@/lib/web/event-input";
-import { answerPost, agentNotePost, replyPost, type HomeAct, type HomePost } from "@/lib/web/home";
+import { answerPost, agentNotePost, notePosted, replyPost, type HomeAct, type HomePost } from "@/lib/web/home";
 
 // Every key on the home page that posts. What a key posts, and the line that
 // stays after it, are the page's data: the server hands each key its post, and
@@ -29,27 +29,44 @@ export interface TypedKey {
 
 // ---------- the line that stays under "Needs you" ----------
 
+/** What the last press did, and which press it was: the same words said twice still take the focus twice. */
+interface Said {
+  words: string;
+  turn: number;
+}
+
 const SayContext = createContext<(words: string | null) => void>(() => {});
+const SaidContext = createContext<Said | null>(null);
+
+/**
+ * Stands around the clock and the list, so a key in either one speaks on the same line:
+ * "Take it back" is in the clock, and the line it answers on belongs to the list.
+ */
+export function LineThatStays({ children }: { children: ReactNode }) {
+  const [said, setSaid] = useState<Said | null>(null);
+  const say = useCallback((words: string | null) => setSaid((before) => (words === null ? null : { words, turn: (before?.turn ?? 0) + 1 })), []);
+  return (
+    <SayContext.Provider value={say}>
+      <SaidContext.Provider value={said}>{children}</SaidContext.Provider>
+    </SayContext.Provider>
+  );
+}
 
 /**
  * The one line under the heading that says what the last press did. It is empty
- * and hidden until a key of the list is pressed, takes the focus when it speaks,
- * and stays through the refresh that removes the row, until the next press.
+ * and hidden until a key is pressed, takes the focus when it speaks, and stays
+ * through the refresh that removes the row, until the next press.
  */
-export function LineThatStays({ children }: { children: ReactNode }) {
-  const [said, setSaid] = useState<{ words: string; turn: number } | null>(null);
+export function SaidLine() {
+  const said = useContext(SaidContext);
   const line = useRef<HTMLParagraphElement>(null);
-  const say = useCallback((words: string | null) => setSaid((before) => (words === null ? null : { words, turn: (before?.turn ?? 0) + 1 })), []);
   useEffect(() => {
     if (said) line.current?.focus();
   }, [said]);
   return (
-    <SayContext.Provider value={say}>
-      <p className="said" role="status" tabIndex={-1} hidden={said === null} ref={line}>
-        {said?.words}
-      </p>
-      {children}
-    </SayContext.Provider>
+    <p className="said" role="status" tabIndex={-1} hidden={said === null} ref={line}>
+      {said?.words}
+    </p>
   );
 }
 
@@ -105,12 +122,12 @@ function Key({ look, label, sending, off, onPress }: { look: "press" | "plain"; 
   );
 }
 
-/** What stands under the keys when a save failed. */
-function NotSaved({ failed, again, off }: { failed: boolean; again: () => void; off: boolean }) {
+/** What stands under the keys when a save failed. Under a note that was saved, the line it leaves stands in the same place. */
+function NotSaved({ failed, again, off, posted = null }: { failed: boolean; again: () => void; off: boolean; posted?: string | null }) {
   return (
     <>
       {/* The region is always there, so a screen reader announces the line when it arrives. */}
-      <div role="status">{failed && <p className="said">Not saved. Your words are still here.</p>}</div>
+      <div role="status">{failed ? <p className="said">Not saved. Your words are still here.</p> : posted !== null && <p className="said">{posted}</p>}</div>
       {failed && (
         <button className="plain" type="button" disabled={off} onClick={again}>
           Try again
@@ -144,12 +161,17 @@ export function NeedKeys({ keys }: { keys: NeedKey[] }) {
 
 // ---------- a field and its Send: an answer, a note for an agent, a reply ----------
 
-export type NoteFor = { kind: "answer"; key: TypedKey } | { kind: "agent"; name: string } | { kind: "reply"; post: Pick<HomePost, "name" | "ref"> };
+/** An answer to a question, a note for a teammate's agent, or a reply to a post, which an agent or a person wrote. */
+export type NoteFor = { kind: "answer"; key: TypedKey } | { kind: "agent"; name: string } | { kind: "reply"; post: Pick<HomePost, "name" | "ref">; toAgent: boolean };
 
-/** The design's note form. Send with nothing typed posts nothing and puts the focus in the field. */
+/**
+ * The design's note form. Send with nothing typed posts nothing and puts the focus in the field.
+ * A note or a reply that was saved leaves one line under the field; an answer speaks on the line under the heading.
+ */
 export function NoteForm({ id, label, send, note }: { id: string; label: string; send: string; note: NoteFor }) {
   const say = useContext(SayContext);
   const { save, slow, failed, off } = useSave();
+  const [posted, setPosted] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const submit = () => {
     const input = field.current;
@@ -174,8 +196,12 @@ export function NoteForm({ id, label, send, note }: { id: string; label: string;
       });
       return;
     }
+    // Whose agent reads it: the teammate's, or the one that wrote the post. Nobody's under what a person posted themselves.
+    const readBy = note.kind === "agent" ? note.name : note.toAgent ? note.post.name : null;
+    setPosted(null);
     void save(post, () => {
       input.value = "";
+      setPosted(notePosted(readBy));
     });
   };
   return (
@@ -187,9 +213,9 @@ export function NoteForm({ id, label, send, note }: { id: string; label: string;
       }}
     >
       <label htmlFor={id}>{label}</label>
-      <input className="field" id={id} autoComplete="off" ref={field} />
+      <input className="field" id={id} autoComplete="off" disabled={off} ref={field} />
       <Key look="press" label={send} sending={slow} off={off} />
-      <NotSaved failed={failed} again={submit} off={off} />
+      <NotSaved failed={failed} again={submit} off={off} posted={posted} />
     </form>
   );
 }
@@ -200,9 +226,13 @@ export function NoteForm({ id, label, send, note }: { id: string; label: string;
 const MARK_LINE_STARTS = "Marked";
 
 export function RunLines({ lines, takeBack }: { lines: string[]; takeBack: HomeAct | null }) {
+  const say = useContext(SayContext);
   const { save, slow, failed, off } = useSave();
   const press = () => {
-    if (takeBack) void save(takeBack, () => {});
+    if (!takeBack) return;
+    // The line that said the project was marked is no longer true: it goes, and the post's own words stand there once it is saved.
+    say(null);
+    void save(takeBack, () => say(takeBack.title));
   };
   const markLine = Math.max(0, lines.findIndex((line) => line.startsWith(MARK_LINE_STARTS)));
   const back = takeBack && (
