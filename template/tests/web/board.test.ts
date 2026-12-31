@@ -125,6 +125,18 @@ describe("web event input", () => {
     expect(buildWebEvent({ by: "ada", type: "comment", ref: "t-aaaa", title: "" }, ids).error).toBeTruthy();
   });
 
+  it("cannot be told who sent a post: always from the board, no agent name, its own id and time", () => {
+    const now = Date.UTC(2031, 0, 5, 12, 0, 0);
+    for (const claimed of ["agent", "human", "web", "system", 7, null]) {
+      const body = { by: "ada", type: "comment", ref: "t-aaaa", title: "hi", via: claimed, agent: "claude-code", id: "1700000000000-grace-zzzz", at: "2020-01-01T00:00:00.000Z", v: 99 };
+      const built = buildWebEvent(body, ids, now);
+      expect(built.error).toBeNull();
+      expect(built.data).toMatchObject({ v: 1, via: "web", by: "ada", at: new Date(now).toISOString() });
+      expect(built.data).not.toHaveProperty("agent");
+      expect(built.data?.id).toMatch(new RegExp(`^${now}-ada-[a-z0-9]{4}$`));
+    }
+  });
+
   it("the folded board accepts what it builds", () => {
     const pass = buildWebEvent({ by: "grace", type: "gate.pass", ref: "g-dddd", title: "Passed" }, ids).data!;
     const after = foldEvents([...events, pass], team) as unknown as Board;
