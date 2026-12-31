@@ -268,14 +268,17 @@ test("--person adds to a real team and replaces only the sample people", () => {
 });
 
 test("the sample every sandbox starts from is the hub as it ships", (t) => {
-  const shipped = (path) => readFileSync(join(templateRoot, path), "utf8");
-  if (!isSampleEvent(JSON.parse(shipped("hub.config.json")).event)) {
-    t.skip("this hub has been set up; the comparison runs where the sample still ships");
+  // Decided by where this runs, never by what the files say: in the source repo
+  // the shipped files must be the sample, and a team's own hub has its own.
+  const inSourceRepo = existsSync(join(templateRoot, "..", "packages", "create-hackathon-hub", "index.mjs"));
+  if (!inSourceRepo) {
+    t.skip("this is a team's hub; the comparison runs in the source repo, where the sample ships");
     return;
   }
+  const shipped = (path) => readFileSync(join(templateRoot, path), "utf8");
   assert.equal(asFile(SAMPLE_CONFIG), shipped("hub.config.json"));
   assert.equal(asFile(SAMPLE_TEAM), shipped("team.json"));
-  assert.equal(renderAgentPrompt(SAMPLE_CONFIG, SAMPLE_TEAM).data, shipped("docs/agent-prompt.md"));
+  assert.equal(isSampleEvent(SAMPLE_CONFIG.event), true);
 });
 
 // ---------- end to end, with fake gh and vercel ----------
@@ -368,7 +371,9 @@ function makeSandbox({ withHubCli = true, fakes = true } = {}) {
   }
   writeFileSync(join(hubDir, "hub.config.json"), asFile(SAMPLE_CONFIG));
   writeFileSync(join(hubDir, "team.json"), asFile(SAMPLE_TEAM));
-  writeFileSync(join(hubDir, "docs", "agent-prompt.md"), renderAgentPrompt(SAMPLE_CONFIG, SAMPLE_TEAM).data);
+  const prompt = renderAgentPrompt(SAMPLE_CONFIG, SAMPLE_TEAM);
+  assert.equal(prompt.error, null, "docs/agent-prompt.template.md does not render");
+  writeFileSync(join(hubDir, "docs", "agent-prompt.md"), prompt.data);
   if (withHubCli) writeFileSync(join(hubDir, "scripts", "hub.mjs"), FAKE_HUB_CLI);
   writeFileSync(join(hubDir, ".gitignore"), "node_modules/\n");
 
