@@ -54,6 +54,8 @@ test('item lifecycle: add, claim, update, note, comment, block, done', () => {
   assert.equal(item.notes.length, 1);
   assert.equal(item.comments.length, 1);
   assert.equal(item.updatedAt, events[5].at);
+  // A block that names nobody (an empty name in a hand-made post) waits on the team.
+  assert.equal(foldEvents([events[0], ev(1, 'grace', 'item.block', 't-aaaa', 'Stuck', { needs: '' })], team, { now: NOW }).items[0].needs, 'team');
 
   events.push(ev(6, 'grace', 'item.done', 't-aaaa', 'Merged', { links: ['https://example.com/pr/1'] }));
   board = foldEvents(events, team, { now: NOW });

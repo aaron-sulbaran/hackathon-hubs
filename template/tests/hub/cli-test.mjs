@@ -230,11 +230,10 @@ test('status names who an item waits on only when a block said so', async () => 
   const lineFor = (text) => text.split('\n').find((line) => line.includes(id)) ?? '';
 
   // Moved to the lane by hand: nobody was named, so status names nobody.
-  await hub(cloneA, 'ada', ['update', id, '--lane', 'needs_human']);
+  const updated = await hub(cloneA, 'ada', ['update', id, '--lane', 'needs_human']);
+  assert.equal(updated.code, 0, updated.stderr);
   const moved = await hub(cloneA, 'ada', ['status']);
-  assert.match(lineFor(moved.stdout), /Order the badges/);
-  assert.doesNotMatch(lineFor(moved.stdout), /needs /);
-  assert.doesNotMatch(moved.stdout, /null/);
+  assert.ok(moved.stdout.includes(`Needs a human (1):\n  ${id} Order the badges (unowned)\n`), moved.stdout);
 
   await hub(cloneA, 'ada', ['block', id, 'Waiting on the print shop', '--needs', 'grace']);
   const blocked = await hub(cloneA, 'ada', ['status']);
