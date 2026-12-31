@@ -794,7 +794,8 @@ function vercelProjectName(ctx, slug = ctx.config.event.slug) {
 // there stops before the accounts list and before anything is created.
 function checkVercelProject(ctx, slug) {
   const project = vercelProjectName(ctx, slug);
-  if (existsSync(join(ctx.hubDir, ".vercel", "project.json")) || !vercelReady(ctx)) return { project, reused: false, error: null };
+  // A --tokens run acts only on a board this folder already has, so it looks for no project.
+  if (ctx.opts.tokens || existsSync(join(ctx.hubDir, ".vercel", "project.json")) || !vercelReady(ctx)) return { project, reused: false, error: null };
   if (!vercel(ctx, ["project", "inspect", project]).ok) return { project, reused: false, error: null };
   const madeBySetup = ctx.state.vercelProject === project;
   if (!madeBySetup && ctx.opts["vercel-project"] !== project) {
@@ -807,7 +808,7 @@ function checkVercelProject(ctx, slug) {
         `Reuse it on purpose with --vercel-project ${project} (setup then makes a new unlock key), or pick another name with --vercel-project <name>.`,
     };
   }
-  return { project, reused: !madeBySetup, error: null };
+  return { project, reused: !madeBySetup || Boolean(ctx.state.newKeyOwed), error: null };
 }
 
 function markByHand(ctx, key) {
@@ -829,7 +830,7 @@ function linkProject(ctx) {
     }
     if (!madeBySetup) {
       // Old unlock links for that project must stop working.
-      ctx.forceNewKey = true;
+      ctx.state.newKeyOwed = true;
       say(`  Reusing the existing Vercel project ${project} (named with --vercel-project); it gets a new unlock key.`);
     }
   } else {
@@ -840,6 +841,8 @@ function linkProject(ctx) {
   }
   ctx.state.vercelProject = project;
   ctx.state.vercelScope = scope;
+  // On disk before the link, so a run killed after it still owes the key.
+  saveState(ctx);
   // Without a TTY the CLI never picks a team on its own, so link names the scope it should use.
   const linked = vercel(ctx, ["link", "--yes", "--project", project, "--team", scope], { noScope: true });
   if (!linked.ok) throw new SetupError(`vercel link failed: ${vercelFailure(linked)}`);
@@ -899,6 +902,17 @@ function writeOwnerFile(ctx, text) {
 function pendingKey(ctx) {
   const match = /^HUB_KEY=(\S+)$/m.exec(readText(ownerFile(ctx)) ?? "");
   return match ? match[1] : null;
+}
+
+// A new key that has not reached Vercel yet: owed to a reused project, or kept in the owner file.
+function newKeyWaits(ctx) {
+  return Boolean(ctx.state.newKeyOwed || (pendingKey(ctx) && !ctx.state.pendingKeySet));
+}
+
+// A --tokens run deploys the board but never sets its key, so a waiting key goes first.
+function tokensRunStop(ctx) {
+  if (!ctx.opts.tokens || ctx.opts["skip-tokens"] || !newKeyWaits(ctx)) return null;
+  return "A new unlock key is waiting: ./hub setup finishes it, then run ./hub setup --tokens.";
 }
 
 // The key inside a saved link, so a later run can still check the board.
@@ -972,7 +986,7 @@ async function stepBoard(ctx) {
   const keyOnVercel = names ? names.includes("HUB_KEY") : Boolean(ctx.state.hubKeySet);
   let key = pendingKey(ctx);
   let changed = false;
-  if (ctx.opts["new-key"] || ctx.forceNewKey || (!keyOnVercel && !key)) {
+  if (ctx.opts["new-key"] || ctx.state.newKeyOwed || (!keyOnVercel && !key)) {
     key = generateHubKey();
     ctx.state.pendingKeySet = false;
     // Kept on disk before Vercel hears of it, so a failure further on cannot lose it.
@@ -982,6 +996,7 @@ async function stepBoard(ctx) {
     setEnv(ctx, "HUB_KEY", key, { sensitive: true });
     ctx.state.hubKeySet = true;
     ctx.state.pendingKeySet = true;
+    delete ctx.state.newKeyOwed;
     ctx.state.keyShown = false;
     changed = true;
   }
@@ -1052,6 +1067,8 @@ function tokenFromEnv(token) {
 
 async function stepTokens(ctx) {
   heading(8, "Live mode token");
+  const tokensStop = tokensRunStop(ctx);
+  if (tokensStop) throw new SetupError(tokensStop);
   if (!ctx.opts.tokens && !ctx.config.hub.repo) {
     say("  Skipped: it needs the GitHub repo first.");
     return;
@@ -1062,7 +1079,7 @@ async function stepTokens(ctx) {
   }
   const settings = ctx.config.hub.repo ? tokenSettings(ctx) : [];
   const fromEnv = settings.length > 0 && settings.every((token) => tokenFromEnv(token));
-  let want = ctx.opts.tokens || (ctx.opts.yes && fromEnv);
+  let want = !ctx.opts["skip-tokens"] && (ctx.opts.tokens || (ctx.opts.yes && fromEnv));
   if (!want && !ctx.opts.yes && !ctx.opts["skip-tokens"]) {
     say("  Without a token the board shows the files from its last deploy and cannot save anything.");
     say("  With one GitHub token (this repo only) it reads the repo live and saves what people post from the board.");
@@ -1200,11 +1217,15 @@ async function gatherPlanFacts(ctx) {
   const repo = ctx.opts.tokens ? config.hub.repo : ctx.opts.repo ?? (repoFromRemote(origin.out) || config.hub.repo);
   const onboarding = onboardingOwners(ctx.hubDir);
   const linked = existsSync(join(ctx.hubDir, ".vercel", "project.json"));
-  const names = vercelReady(ctx) && linked ? productionEnvNames(ctx) : null;
+  const tokensWithoutBoard = Boolean(ctx.opts.tokens) && !hasBoardFromFolder(ctx);
+  const names = vercelReady(ctx) && linked && !tokensWithoutBoard ? productionEnvNames(ctx) : null;
   const ownerLogin = (ctx.facts.gh.login || "").toLowerCase();
+  const tokensInEnv = !ctx.opts["skip-tokens"] && Boolean(ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN);
 
   const vercelProjectCheck = checkVercelProject(ctx, event.slug);
   if (vercelProjectCheck.error) stops.push(vercelProjectCheck.error);
+  const tokensStop = tokensRunStop(ctx);
+  if (tokensStop) stops.push(tokensStop);
 
   // Only people setup will really invite: anyone with access or a pending
   // invite is left out, by the same read-only calls invite() makes. That
@@ -1280,7 +1301,7 @@ async function gatherPlanFacts(ctx) {
     vercelLinked: linked,
     hubKeySet: names ? names.includes("HUB_KEY") : Boolean(ctx.state.hubKeySet),
     hubRepoSet: names ? names.includes("HUB_REPO") && ctx.state.hubRepo === repo : ctx.state.hubRepo === repo,
-    newKey: Boolean(ctx.opts["new-key"]),
+    newKey: Boolean(ctx.opts["new-key"] || ctx.state.newKeyOwed),
     pendingNewKey: Boolean(pendingKey(ctx) && ctx.state.boardUrl),
     printLink: ctx.printLink,
     forceDeploy: Boolean(ctx.opts.deploy),
@@ -1288,11 +1309,12 @@ async function gatherPlanFacts(ctx) {
     deployed: Boolean(ctx.state.boardUrl),
     boardUrl: ctx.state.boardUrl ?? "",
     needsDeploy: Boolean(ctx.state.needsDeploy),
-    tokenFromEnv: Boolean((ctx.opts.yes || (ctx.opts.tokens && !process.stdin.isTTY)) && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN)),
+    tokenFromEnv: Boolean((ctx.opts.yes || (ctx.opts.tokens && !process.stdin.isTTY)) && tokensInEnv),
     tokensOnly: Boolean(ctx.opts.tokens),
+    tokensStop,
     separateTokens: Boolean(ctx.opts["separate-tokens"]),
     tokensSet: Boolean(ctx.state.tokensSet) && !ctx.opts.tokens,
-    wantTokens: Boolean(ctx.opts.tokens || (ctx.opts.yes && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN))),
+    wantTokens: Boolean(!ctx.opts["skip-tokens"] && (ctx.opts.tokens || (ctx.opts.yes && tokensInEnv))),
   };
 }
 
@@ -1404,6 +1426,9 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     if (opts.repo !== undefined && parseConfig({ hub: { repo: opts.repo } }).error) {
       throw new SetupError(`--repo "${opts.repo}" must be owner/name, like ada-gh/my-hub.`);
     }
+    if (opts.tokens && opts["new-key"]) {
+      throw new SetupError("--tokens and --new-key are two runs: ./hub setup --new-key first, then ./hub setup --tokens.");
+    }
     ctx.config = readConfig(hubDir);
     ctx.team = readTeam(hubDir);
     ctx.facts = preflight(ctx);
@@ -1470,8 +1495,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
   } finally {
     ctx.asker.close();
     if (!opts["dry-run"] && JSON.stringify(ctx.state) !== startState) {
-      ensureStateIgnored(ctx);
-      writeJsonIfChanged(join(hubDir, STATE_FILE), ctx.state);
+      saveState(ctx);
     }
   }
 }
@@ -1481,6 +1505,11 @@ function ensureStateIgnored(ctx) {
   const path = join(ctx.hubDir, ".gitignore");
   const { text, added } = withIgnoreLines(readText(path) ?? "", [STATE_FILE]);
   if (added.length) writeIfChanged(path, text);
+}
+
+function saveState(ctx) {
+  ensureStateIgnored(ctx);
+  writeJsonIfChanged(join(ctx.hubDir, STATE_FILE), ctx.state);
 }
 
 function invokedDirectly() {

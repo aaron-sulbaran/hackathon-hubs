@@ -268,18 +268,27 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
-// An origin address safe to print: any name, password or query string in it is removed.
+// What stands before the host in an address read as text: everything up to the
+// "@", also when an unescaped password holds a "/", a "?" or a "#".
+const USER_PART = /^(?:[^/?#]*@|[^/]*:(?:[^?#]*|[^/]*)@(?=[^@/:?#\s]+[:/]))/;
+
+// An origin address safe to print: any name, password, query string or fragment in it is removed.
 export function addressWithoutCredentials(address) {
   const text = String(address ?? "").trim();
-  try {
-    const url = new URL(text);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    return url.toString();
-  } catch {
-    return text.replace(/^[^@\s/]+@(?=[^:\s/]+:)/, "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text)?.[0] ?? "";
+  if (scheme) {
+    try {
+      const url = new URL(text);
+      url.username = "";
+      url.password = "";
+      url.search = "";
+      url.hash = "";
+      return url.toString();
+    } catch {
+      // Not a URL Node can read; stripped as text below.
+    }
   }
+  return scheme + text.slice(scheme.length).replace(USER_PART, "").replace(/[?#].*$/s, "");
 }
 
 // The repo GitHub shows for an origin URL, or "" when origin is not on GitHub.
@@ -451,6 +460,7 @@ export function buildPlan(facts) {
   }
 
   if (facts.tokensSet) add("tokens", "done", "HUB_READ_TOKEN and HUB_WRITE_TOKEN are set");
+  else if (facts.tokensStop) add("tokens", "stop", facts.tokensStop);
   else if (!facts.wantTokens) add("tokens", "skip", "optional; later: ./hub setup --tokens");
   else if (!facts.repo) add("tokens", "skip", "needs the GitHub repo first");
   else if (!facts.vercel.installed || !facts.vercel.loggedIn) add("tokens", "manual", "needs the Vercel CLI");
@@ -460,7 +470,9 @@ export function buildPlan(facts) {
   add("message", "todo", "print the message for the team chat");
   if (!facts.deployOnly) return plan;
   // The real run goes straight to the board, so the plan says so instead of listing steps that will not run.
-  return plan.map((step) => (["preflight", "board"].includes(step.key) ? step : { ...step, status: "skip", detail: "--deploy on a finished hub only redeploys the board" }));
+  // With --tokens the token step runs, so its row stays too.
+  const kept = facts.tokensOnly ? ["preflight", "board", "tokens"] : ["preflight", "board"];
+  return plan.map((step) => (kept.includes(step.key) ? step : { ...step, status: "skip", detail: "--deploy on a finished hub only redeploys the board" }));
 }
 
 // What setup is about to do in the owner's accounts, each line with the account
@@ -501,6 +513,7 @@ export function accountActionEntries(facts) {
     Boolean(facts.vercel?.installed) &&
     Boolean(facts.vercel?.loggedIn) &&
     !facts.vercelProjectError &&
+    !facts.tokensStop &&
     !repoUnknown &&
     !(tokensRun && !boardFromFolder);
   if (vercelActive) {
