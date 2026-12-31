@@ -41,6 +41,7 @@ import {
   slugify,
   tokenExpiryDays,
   teamMessageLines,
+  teammateLines,
   tokenPageUrl,
   shouldPrintLink,
   unlockLink,
@@ -1042,6 +1043,16 @@ function stepMessage(ctx) {
   say("```text");
   for (const line of teamMessageLines({ repo, branch, inviteOutstanding: ctx.inviteOutstanding })) say(line);
   say("```");
+  if (ctx.config.hub.repo) {
+    const blocks = teammateLines({ repo: ctx.config.hub.repo, branch, eventName: ctx.config.event.name, people: ctx.team.people, ownerId: ctx.config.hub.owner });
+    // A team of one has nobody to send a message to.
+    if (blocks.length) say("\n  Or send each teammate their own message:");
+    for (const block of blocks) {
+      say("```text");
+      for (const line of block.text.split("\n")) say(line);
+      say("```");
+    }
+  }
   if (ctx.config.hub.repo) {
     // The onboarding prompt tells a cloud agent to wait for this token; only the owner can make it.
     const [owner, name] = ctx.config.hub.repo.split("/");

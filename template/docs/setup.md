@@ -2,7 +2,7 @@
 
 For a teammate joining a hub someone already set up. (Setting up a new hub is `./hub setup`, in [owner-checklist.md](owner-checklist.md).)
 
-The fastest path: open your coding agent and paste the prompt in [agent-prompt.md](agent-prompt.md). It does every step below and tells you what it needs from you. This page is the same thing by hand. Below, `<owner>/<name>` is the hub repo (`hub.repo` in `hub.config.json`, and in the message the owner sent you), and `~/<slug>` is the event's slug from `hub.config.json` (`event.slug`), the folder the onboarding prompt uses too. On Windows without Git Bash or WSL, type `node scripts/hub.mjs <command>` wherever this page says `./hub <command>`.
+The fastest path: open your coding agent and paste the prompt in [agent-prompt.md](agent-prompt.md). It does every step below and tells you what it needs from you. This page is the same thing by hand. Setup also prints a short block for each teammate, so the owner can send you only your own lines instead of the whole team message. Below, `<owner>/<name>` is the hub repo (`hub.repo` in `hub.config.json`, and in the message the owner sent you), and `~/<slug>` is the event's slug from `hub.config.json` (`event.slug`), the folder the onboarding prompt uses too. On Windows without Git Bash or WSL, type `node scripts/hub.mjs <command>` wherever this page says `./hub <command>`.
 
 ## On your own computer (any agent)
 
