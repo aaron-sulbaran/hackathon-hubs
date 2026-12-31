@@ -608,8 +608,26 @@ function hasToolsOwnTitle(event: HubEvent): boolean {
   return changes !== "" && oneLine(event.text || event.title) === oneLine(changes);
 }
 
+/** What `./hub onboarded` writes as its title, in a done item the first time and in a note after that. */
+const TOOLS_CONNECTED_TITLE = /^Onboarding done: /;
+
+/**
+ * True for the post `./hub onboarded` writes when an agent connects. It is the first post a team sees,
+ * and the tool's title is made for a log: "Onboarding done: grace on claude-code (LOCAL)".
+ */
+function saysConnected(board: Board, event: HubEvent): boolean {
+  if (event.via !== "agent" || !["item.done", "note"].includes(event.type) || !TOOLS_CONNECTED_TITLE.test(event.title)) return false;
+  const item = board.items.find((candidate) => candidate.id === event.ref);
+  // A person setup made no item for gets a note without a ref.
+  return item === undefined ? event.type === "note" : item.area === "onboarding" && item.owner === event.by;
+}
+
 function postText(board: Board, event: HubEvent): string {
   const title = oneLine(event.title);
+  if (saysConnected(board, event)) {
+    const tool = toolName(event.agent);
+    return tool ? `Connected, on ${tool}.` : "Connected.";
+  }
   const toolsOwnTitle = hasToolsOwnTitle(event);
   // An update that only moves the item to done reads as the item being done.
   const word = POST_WORD.get(toolsOwnTitle && event.data.lane === "done" ? "item.done" : event.type);

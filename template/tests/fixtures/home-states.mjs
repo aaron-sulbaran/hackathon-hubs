@@ -128,10 +128,10 @@ export function homeMoment(name) {
   if (name === 'empty') {
     nowMs = at(FRI, '19:12');
   } else if (name === 'connecting') {
-    post(at(FRI, '19:18'), 'grace', 'agent', 'note', 'Connected, on Claude Code.');
+    post(at(FRI, '19:18'), 'grace', 'agent', 'item.done', 'Onboarding done: grace on claude-code (LOCAL)', { ref: 't-setup1' });
     nowMs = at(FRI, '19:19');
   } else if (name === 'first-in') {
-    post(at(FRI, '19:18'), 'ada', 'agent', 'note', 'Connected, on Claude Code.');
+    post(at(FRI, '19:18'), 'ada', 'agent', 'item.done', 'Onboarding done: ada on claude-code (LOCAL)', { ref: 't-setup0' });
     nowMs = at(FRI, '19:19');
   } else if (name === 'blocked') {
     buildingEvents(post);

@@ -538,6 +538,20 @@ describe("latest posts", () => {
     expect(homePosts(momentInput("connecting")).posts.map((post) => [post.by, post.text])).toEqual([["Grace\u2019s agent", "Connected, on Claude Code."]]);
   });
 
+  it("says that an agent connected in words, not with the title the tool writes for its log", () => {
+    const nowMs = clockAt("02:14");
+    const setup = ev(nowMs - 90 * MIN, "ada", "agent", "item.add", "Connect your coding agent to the hub", { agent: SETUP_AGENT, ref: "t-setup1", data: { owner: "grace", area: "onboarding" } });
+    const says = (by: string, type: string, title: string, more: Parameters<typeof ev>[5] = {}) => homePosts({ ...bare(nowMs), board: fold([setup, ev(nowMs - MIN, by, "agent", type, title, more)], nowMs) }).posts[0]?.text;
+    const written = "Onboarding done: grace on codex (LOCAL)";
+    expect(says("grace", "item.done", written, { ref: "t-setup1", agent: "codex" })).toBe("Connected, on Codex.");
+    // A second computer or tool: the item is done already, so the tool posts a note. Without an item the note has no ref.
+    expect(says("grace", "note", written, { ref: "t-setup1", agent: "codex" })).toBe("Connected, on Codex.");
+    expect(says("grace", "note", written, { agent: "codex" })).toBe("Connected, on Codex.");
+    // Somebody's own words on that item stay their own.
+    expect(says("grace", "note", "The clone needed a login first.", { ref: "t-setup1", agent: "codex" })).toBe("The clone needed a login first.");
+    expect(says("linus", "item.done", "Onboarding done: linus on codex (LOCAL)", { ref: "t-setup1", agent: "codex" })).toMatch(/^Done: Connect your coding agent to the hub/);
+  });
+
   it("says what happened in a word, then what it happened to, then the post\u2019s own sentence, and never the word twice", () => {
     const nowMs = clockAt("02:14");
     const history: HubEvent[] = [];
