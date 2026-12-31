@@ -7,6 +7,8 @@ const SHOW_NAMES = false, FROM = {}; // the file that names real events stays ou
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches, narrow = matchMedia('(max-width: 760px)');
 const shape = () => (narrow.matches ? 'tall' : 'wide');
+// on a phone these stand side by side and would only load once they slide in, so they are fetched as soon as the page is up
+$$('#weekend img[loading]').forEach((i) => { i.loading = 'eager'; });
 // on this page every strip stands on the yellow table, whatever it wears
 const onYellow = async (id) => { const c = await loadCasing(id); return { ...c, colors: { ...c.colors, ground: '#FFE600' } }; }, plain = await onYellow('as-it-comes');
 

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Judge note, Causeway Hacks</title>
+<link rel="icon" href="logo/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="hub form">
+<header class="bar">
+  <a class="who-us" href="hub.html"><picture><source media="(max-width: 760px)" srcset="logo/mark-small-on-dark.svg"><img src="logo/mark-on-dark.svg" width="40" height="40" alt=""></picture><span><b id="event">Causeway Hacks</b><small>Open Late, as Ada</small></span></a>
+  <nav><a class="keep" href="hub.html">Back to the hub</a></nav>
+</header>
+<main class="column">
+  <h1 id="title">Judge note</h1>
+  <form id="note" novalidate>
+    <fieldset class="kind"><legend class="sr">Who it was</legend><label class="choice"><input type="radio" name="kind" value="Judge" checked>Judge</label><label class="choice"><input type="radio" name="kind" value="Mentor">Mentor</label></fieldset>
+    <label class="f"><span>Name</span><input class="field" name="name" value="Noor Haddad" autocomplete="off"></label>
+    <label class="f"><span>Company</span><input class="field" name="company" value="Palisade Health" autocomplete="off"></label>
+    <label class="f"><span>What they said</span><textarea class="field" name="said">Liked the map. Asked how we know the hours are right.</textarea></label>
+    <fieldset><legend>What they cared about</legend><div class="set">
+      <label class="choice"><input type="checkbox" name="cares" value="Accuracy" checked>Accuracy</label>
+      <label class="choice"><input type="checkbox" name="cares" value="Demo">Demo</label>
+      <label class="choice"><input type="checkbox" name="cares" value="Business">Business</label>
+      <label class="choice"><input type="checkbox" name="cares" value="Design">Design</label>
+      <label class="choice"><input type="checkbox" name="cares" value="Hardware">Hardware</label>
+    </div></fieldset>
+    <label class="follow"><input type="checkbox" name="follow" checked><span class="switch" aria-hidden="true"></span><span>Worth following up</span><b aria-hidden="true">On</b></label>
+    <button class="press">Save note</button>
+    <p class="missing" role="alert"></p>
+  </form>
+  <div class="saved" id="saved" role="status" tabindex="-1" hidden><span class="switch" aria-hidden="true"></span><p>Saved. Your team’s agents can read it now.</p><button class="press" id="again">Add another</button></div>
+  <section class="notes" aria-labelledby="h-notes"><h2 id="h-notes">Notes so far</h2><ul class="rows" id="notes">
+    <li><details><summary><span class="who"><b>Ravi Menon, Tidewater Labs</b><small>Judge, 10:14 AM</small></span><span class="up">Follow up</span></summary><div class="more"><p>Wants to see it with real opening hours. Offered data for two counties.</p><p>Cared about accuracy, business.</p></div></details></li>
+    <li><details><summary><span class="who"><b>A mentor</b><small>Mentor, 1:20 AM</small></span><span></span></summary><div class="more"><p>Said to cut the login screen from the demo.</p><p>Cared about demo.</p></div></details></li>
+  </ul></section>
+</main>
+<script>
+const f = document.getElementById('note'), saved = document.getElementById('saved'), follow = document.querySelector('.follow'), miss = document.querySelector('.missing');
+follow.querySelector('input').addEventListener('change', (e) => { follow.classList.add('used'); follow.querySelector('b').textContent = e.target.checked ? 'On' : 'Off'; });
+f.addEventListener('input', () => { miss.textContent = ''; document.getElementById('title').textContent = f.kind.value + ' note'; });
+const row = () => { const li = document.createElement('li'), v = (n) => f.elements[n].value.trim(), cares = [...f.querySelectorAll('[name=cares]:checked')].map((i) => i.value.toLowerCase()); li.innerHTML = '<details><summary><span class="who"><b></b><small></small></span><span class="up"></span></summary><div class="more"><p></p><p></p></div></details>'; li.querySelector('b').textContent = [v('name'), v('company')].filter(Boolean).join(', ') || 'A ' + f.kind.value.toLowerCase(); li.querySelector('small').textContent = f.kind.value + ', just now'; li.querySelector('.up').textContent = f.follow.checked ? 'Follow up' : ''; const [a, b] = li.querySelectorAll('.more p'); a.textContent = v('said'); b.textContent = cares.length ? 'Cared about ' + cares.join(', ') + '.' : ''; return li; };
+f.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!f.said.value.trim()) { miss.textContent = 'Write down what they said first.'; f.said.focus(); return; }
+  document.getElementById('notes').prepend(row()); f.hidden = true; saved.hidden = false; const s = saved.querySelector('.switch'); s.classList.remove('flip'); void s.offsetWidth; s.classList.add('on', 'flip'); saved.focus({ preventScroll: true }); scrollTo(0, 0);
+});
+document.getElementById('again').addEventListener('click', () => { f.reset(); f.querySelectorAll('.field').forEach((i) => { i.value = ''; }); f.querySelectorAll('[name=cares]').forEach((i) => { i.checked = false; }); f.follow.checked = false; follow.classList.remove('used'); follow.querySelector('b').textContent = 'Off'; saved.hidden = true; f.hidden = false; f.elements.name.focus(); });
+</script>
+<script type="module" src="dress.js"></script>
+</body>
+</html>

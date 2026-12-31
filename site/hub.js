@@ -41,13 +41,24 @@ function before(minutes) {
   $('#when-where').textContent = `Sample team and event. ${sample.now[moment]} at ${sample.place}.`;
 }
 function submitted() {
-  const d = sample.done; $('#h-time').textContent = 'Submitted at'; clockText(d.at); $('#left').removeAttribute('role'); $('#left').setAttribute('aria-label', d.at.join(' ')); run('.9%', d.early, ''); needs(0);
+  const d = sample.done, mins = (t) => { const [, h, m, half] = t.match(/(\d+):(\d+) (AM|PM|noon)/); return (h % 12 + (half === 'AM' ? 0 : 12)) * 60 + +m; }, left = `${mins(sample.closes) - mins(sample.now.submitted)} minutes`, at = d.at.join(' ');
+  $('#h-time').textContent = 'Submitted at'; clockText(d.at); $('#left').removeAttribute('role'); $('#left').setAttribute('aria-label', at); needs(0);
+  // Anyone with the link can set the mark, so it never hides the deadline, who set it, or the way back.
+  run('.9%', `Marked by ${you}, from the board. <button class="plain" type="button" data-unsubmit>Take it back</button>`, `Submissions close in ${left}`);
   $('#list').innerHTML = `<li class="need"><span class="switch on" aria-hidden="true"></span><p class="q">Nothing needs you.<small>Next: ${d.next}</small></p><div class="acts"><a class="press" href="judge.html${casing.id === 'as-it-comes' ? '' : '#casing=' + encodeURIComponent(casing.id)}">Write a judge note</a></div></li>`;
   for (const name of names) word(name, 'Done').dataset.state = 'done';
   $('#feed').replaceChildren(...d.posts.map((p) => post(...p))); $('#schedule .rows').innerHTML = d.later.map((l, i) => row(...l, i === d.later.length - 1)).join(''); $('#when-where').textContent = `Sample team and event. ${sample.now.submitted} at ${sample.place}.`;
+  $('[data-unsubmit]').addEventListener('click', () => {
+    $('#h-time').textContent = 'Time left to submit'; clockText(left.replace('minutes', 'min').split(' ')); $('#left').setAttribute('role', 'timer'); $('#left').setAttribute('aria-label', left); needs(1);
+    run('.9%', `Started ${sample.started}`, `Submissions close ${sample.closes}`);
+    $('#list').innerHTML = '<li class="need"><span class="switch needs" aria-hidden="true"></span><p class="q">Is the project submitted?<small>Press it once the form says it was received.</small></p><div class="acts"><button class="press" type="button" data-submit>Mark as submitted</button></div></li>';
+    for (const name of names) word(name, 'Working, 4 min').dataset.state = 'working';
+    $('#feed').prepend(post(at, you, 'Took back the submitted mark.')); stage(STAGES.last); $('[data-submit]').addEventListener('click', () => { submitted(); stage(STAGES.submitted); $('[data-unsubmit]').focus(); }); $('[data-submit]').focus();
+  });
 }
 if (moment === 'empty') before(48); if (moment === 'connecting') before(41); if (moment === 'submitted') submitted();
-{ const forced = STAGES[(location.hash.match(/stage=(\w+)/) || [])[1]], [line, why, more] = forced || STAGES[moment === 'submitted' ? 'submitted' : moment === 'blocked' ? stageAt(sample.left, sample.total) : 'before'], d = $('#stage-row'); $('b', d).textContent = line; $('span', d).textContent = why; $('ul', d).innerHTML = more.map((m) => `<li>${m}</li>`).join(''); }
+function stage([line, why, more]) { const d = $('#stage-row'); $('b', d).textContent = line; $('span', d).textContent = why; $('ul', d).innerHTML = more.map((m) => `<li>${m}</li>`).join(''); }
+stage(STAGES[(location.hash.match(/stage=(\w+)/) || [])[1]] || STAGES[moment === 'submitted' ? 'submitted' : moment === 'blocked' ? stageAt(sample.left, sample.total) : 'before']);
 document.documentElement.classList.add('set');
 
 // ---------- numerals shrink to their column, whatever typeface a casing brings ----------

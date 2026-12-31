@@ -1,9 +1,23 @@
-Copyright 2021 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
+The three notices below that say [address in the font file's copyright field] are complete inside the font files' own copyright fields, and the complete lines join this file once the maintainer has agreed to it.
 
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+The typefaces in this folder are cut down to the characters it uses.
 
+Saira Condensed (here, cut down and renamed: Layover Display)
+  Copyright 2016 The Saira Project Authors ([address in the font file's copyright field]), with reserved font name "Saira".
+
+New Rocker (here, cut down and renamed: Beanstalk Display)
+  Copyright (c) 2012, Pablo Impallari (www.impallari.com|[address in the font file's copyright field]), Copyright (c) 2012, Brenda Gallo ([address in the font file's copyright field]), Copyright (c) 2012, Rodrigo Fuenzalida (www.rfuenzalida.com|[address in the font file's copyright field]), with Reserved Font Name 'New Rocker'
+
+Alfa Slab One (here, cut down and renamed: Far Side Display)
+  Copyright 2016 The Alfa Slab One Project Authors (http://www.jmsole.cl | [address in the font file's copyright field]), with Reserved Font Name "Alfa Slab".
+
+Archivo
+  Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+
+Martian Mono
+  Copyright 2020 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
+
+Each is licensed under the SIL Open Font License, Version 1.1.
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

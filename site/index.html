@@ -19,7 +19,7 @@
 </header>
 <main id="top">
   <section class="hero" aria-labelledby="h1">
-    <div class="stage" id="stage"><picture><source media="(max-width: 760px)" srcset="art/hero-tall.webp"><img src="art/hero-wide.webp" alt="A white power strip on a yellow table. Ada’s pink plug and Grace’s blue plug are in and their switches are lit. Linus’s green plug lies beside it."></picture><canvas aria-hidden="true"></canvas><button type="button" class="turn" id="turn-hero" hidden>Turn it back</button></div>
+    <div class="stage" id="stage"><picture><source media="(max-width: 760px)" srcset="art/hero-tall.webp"><img fetchpriority="high" src="art/hero-wide.webp" alt="A white power strip on a yellow table. Ada’s pink plug and Grace’s blue plug are in and their switches are lit. Linus’s green plug lies beside it."></picture><canvas aria-hidden="true"></canvas><button type="button" class="turn" id="turn-hero" hidden>Turn it back</button></div>
     <div class="say">
       <h1 id="h1">A hackathon hub your own agents build for you</h1>
       <p>Each teammate pastes one line into their coding agent. The agents read the hub before they start and post what they did, so no two build the same thing.</p>
@@ -49,17 +49,17 @@
     <ol class="row" id="row">
       <li data-lead="pink" data-from="side"><h3>Before</h3>
         <p>Your agent reads the event’s site, asks your team a few questions and fills in the rules, tracks and schedule.</p>
-        <div class="dev lap"><img src="art/laptop-wide.webp" width="840" height="748" alt=""><div class="chat">
+        <div class="dev lap"><img loading="lazy" src="art/laptop-wide.webp" width="840" height="748" alt=""><div class="chat">
           <p>Read the event’s site<span>3 tracks, 36 hours, closes Sun 9:00 AM</span></p><p>Who is on the team?<span>&gt; Ada, Grace and Linus</span></p><p>What should it look like?<span>&gt; The power strip on our table</span></p><p class="ok">Rules, tracks and schedule are in.</p></div></div></li>
       <li data-lead="sky"><h3>During</h3>
         <p>See what needs you and who is on what. It tells you when to cut scope, stop adding features and record a backup demo. <a href="hub.html">Open the sample hub</a></p>
-        <a class="dev hand" id="scroller" href="hub.html" tabindex="-1" aria-hidden="true"><img class="long" src="art/hub-long.webp" width="600" height="3784" alt=""><img class="tabbar" src="art/hub-bar.webp" width="600" height="95" alt=""></a></li>
+        <a class="dev hand" id="scroller" href="hub.html" tabindex="-1" aria-hidden="true"><img loading="lazy" class="long" src="art/hub-long.webp" width="600" height="3784" alt=""><img loading="lazy" class="tabbar" src="art/hub-bar.webp" width="600" height="95" alt=""></a></li>
       <li data-lead="green"><h3>Judges and mentors</h3>
         <p>Questions to ask before they come by. Afterwards, a quick note on your phone, and every teammate’s agent can read it. <a href="judge.html">Try the note</a></p>
-        <div class="dev both"><a class="hand" href="judge.html" tabindex="-1" aria-hidden="true"><img src="art/note.webp" width="600" height="1084" alt=""></a><p class="slip"><span>Your team’s agents read</span><b>Asked how we know the hours are right.</b></p></div></li>
+        <div class="dev both"><a class="hand" href="judge.html" tabindex="-1" aria-hidden="true"><img loading="lazy" src="art/note.webp" width="600" height="1084" alt=""></a><p class="slip"><span>Your team’s agents read</span><b>Asked how we know the hours are right.</b></p></div></li>
       <li data-lead="cord"><h3>After</h3>
         <p>What you learned and how your hub looked start the next one.</p>
-        <div class="dev next"><div class="lessons"><b>Lessons</b><ul><li>Scope agreed by midnight Friday.</li><li>Backup demo recorded at 7:00 AM.</li><li>Ask for the hosting login on day one.</li></ul></div><img src="art/next.webp" width="600" height="660" alt="A cable runs from the lessons into the next event’s power strip, which is painted with a climbing beanstalk and says Beanstalk Hacks."></div></li>
+        <div class="dev next"><div class="lessons"><b>Lessons</b><ul><li>Scope agreed by midnight Friday.</li><li>Backup demo recorded at 7:00 AM.</li><li>Ask for the hosting login on day one.</li></ul></div><img loading="lazy" src="art/next.webp" width="600" height="660" alt="A cable runs from the lessons into the next event’s power strip, which is painted with a climbing beanstalk and says Beanstalk Hacks."></div></li>
     </ol>
   </section>
 
@@ -75,13 +75,13 @@
       </ul>
       <p class="from" id="from">The themes come from real hackathons in 2026 and 2027.</p>
     </div>
-    <div class="stage" id="stage2"><picture><source media="(max-width: 760px)" srcset="art/casing-as-it-comes-tall.webp"><img src="art/casing-as-it-comes-wide.webp" alt="The same strip in the look you pick, with a plug for each teammate."></picture><canvas aria-hidden="true"></canvas><button type="button" class="turn" id="turn-casing" hidden>Turn it back</button></div>
-    <a class="phone" id="phone" href="hub.html"><img src="art/cap-home.webp" width="390" height="844" alt="The hub in the same look on a phone, with the time left and what needs you. Open it."></a>
+    <div class="stage" id="stage2"><picture><source media="(max-width: 760px)" srcset="art/casing-as-it-comes-tall.webp"><img loading="lazy" src="art/casing-as-it-comes-wide.webp" alt="The same strip in the look you pick, with a plug for each teammate."></picture><canvas aria-hidden="true"></canvas><button type="button" class="turn" id="turn-casing" hidden>Turn it back</button></div>
+    <a class="phone" id="phone" href="hub.html"><img loading="lazy" src="art/cap-home.webp" width="390" height="844" alt="The hub in the same look on a phone, with the time left and what needs you. Open it."></a>
   </section>
 
   <section class="setup" id="setup" aria-labelledby="h3">
     <div class="text"><h2 id="h3">What setup does to your accounts</h2>
-    <p>It uses the GitHub and Vercel logins already on your computer. The plan below lists every step and touches neither account.</p></div>
+    <p>It uses the GitHub and Vercel logins already on your computer. The plan below lists every step and changes nothing in either account.</p></div>
     <div class="bench">
       <div class="laptop"><div class="glass"><p class="typed">$ node .../index.mjs my-hub -- --dry-run</p><p>Dry run: nothing below has happened.</p>
         <ol id="plan">
@@ -94,7 +94,7 @@
           <li data-for="board"><span>7. Board on Vercel</span><span>todo</span><span>create project causeway-hacks-hub, set a key, deploy</span></li>
           <li data-for="live"><span>8. Live mode token</span><span>skip</span><span>optional</span></li>
           <li data-for="pc"><span>9. Message for the team</span><span>todo</span><span>print the message for the team chat</span></li>
-        </ol></div><img class="full" src="art/laptop-wide.webp" width="840" height="748" alt=""><img class="deck" src="art/laptop-tall.webp" width="390" height="156" alt=""></div>
+        </ol></div><img loading="lazy" class="full" src="art/laptop-wide.webp" width="840" height="748" alt=""><img loading="lazy" class="deck" src="art/laptop-tall.webp" width="390" height="156" alt=""></div>
       <ul class="places" id="places">
         <li data-place="pc"><button type="button" aria-pressed="false"><b>Your computer</b><span class="what">One folder with the full source.</span><span class="undo"><b>Undo:</b> Delete the folder.</span></button><span class="switch" aria-hidden="true"></span></li>
         <li data-place="hub"><button type="button" aria-pressed="false"><b>Your GitHub</b><span class="what">One private repo. Your teammates get an invite to it.</span><span class="undo"><b>Undo:</b> Delete the repo, or archive it and keep the record.</span></button><span class="switch" aria-hidden="true"></span></li>
@@ -120,18 +120,18 @@
       <p>You need Node 20.9 or later, git and a GitHub account. One of you needs a free Vercel account. With the gh and vercel command line tools logged in, setup does those steps for you. Without them it tells you what to do by hand.</p>
       <p>Want a hosted room with nothing to set up? <a href="https://hextrove.com" target="_blank" rel="noopener">Hextrove</a>, made by someone else, does that.</p>
     </div>
-    <a class="plugin" id="plugin" href="https://github.com/aaron-sulbaran/hackathon-hubs" target="_blank" rel="noopener"><img class="cordend" src="art/end-plug.webp" width="240" height="331" alt=""><span class="box"><img src="art/end-off.webp" width="666" height="333" alt=""><img class="on" src="art/end-on.webp" width="666" height="333" alt=""><b>Get it on GitHub</b></span></a>
+    <a class="plugin" id="plugin" href="https://github.com/aaron-sulbaran/hackathon-hubs" target="_blank" rel="noopener"><img loading="lazy" class="cordend" src="art/end-plug.webp" width="240" height="331" alt=""><span class="box"><img loading="lazy" src="art/end-off.webp" width="666" height="333" alt=""><img loading="lazy" class="on" src="art/end-on.webp" width="666" height="333" alt=""><b>Get it on GitHub</b></span></a>
   </section>
 
   <section class="label" id="label" aria-labelledby="h5">
     <h2 id="h5">The label on the back</h2>
-    <div class="back"><picture><source media="(max-width: 760px)" srcset="art/back-tall.webp"><img src="art/back-wide.webp" width="1376" height="440" alt=""></picture>
+    <div class="back"><picture><source media="(max-width: 760px)" srcset="art/back-tall.webp"><img loading="lazy" src="art/back-wide.webp" width="1376" height="440" alt=""></picture>
       <div class="plate"><p class="wide">Hackathon Hubs</p>
-      <dl><div><dt>Price</dt><dd>Free, MIT, open source.</dd></div><div><dt>Works with</dt><dd>Claude Code, Cursor, Codex, anything that runs commands.</dd></div><div><dt>Runs on</dt><dd>Your GitHub and Vercel’s free plan.</dd></div><div><dt>We see</dt><dd>Nothing.</dd></div><div><dt>State</dt><dd>Early and new. Only the maker’s own teams have used it so far.</dd></div><div class="maker"><dt>Made by</dt><dd>Aaron Sulbaran, a student. He built a hub for each hackathon he went to. The tool barely changed between them and the screens were redone every time, so this keeps the tool and lets your agent redo the screens.</dd></div></dl></div></div>
+      <dl><div><dt>Price</dt><dd>Free, MIT, open source.</dd></div><div><dt>Works with</dt><dd>Claude Code, Cursor, Codex, anything that runs commands.</dd></div><div><dt>Runs on</dt><dd>Your GitHub and Vercel’s free plan.</dd></div><div><dt>We see</dt><dd>Nothing.</dd></div><div><dt>State</dt><dd>Early and new. Only the maker’s own teams have used it so far.</dd></div><div class="maker"><dt>Made by</dt><dd>Aaron Sulbaran, a student whose teams used hubs like this at three hackathons in fall 2026. The tool barely changed between them and the screens were redone every time, so this keeps the tool and lets your agent redo the screens.</dd></div></dl></div></div>
   </section>
 </main>
 <script>document.documentElement.classList.add('js');</script>
 <script src="cord.js"></script>
-<script type="module" src="landing.js"></script>
+<script>addEventListener('load', () => import('./landing.js'));</script>
 </body>
 </html>
