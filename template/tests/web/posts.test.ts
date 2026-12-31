@@ -252,7 +252,7 @@ describe("one person\u2019s posts", () => {
     expect(postsPage(input, { by: "ada", before: idOf(events, 22) })).toEqual(first);
   });
 
-  it("shows everyone\u2019s posts for a `by` that names nobody on the team", () => {
+  it("shows everyone\u2019s posts for a `by` that names nobody on the team, and for a team file with an entry that has no id", () => {
     const nowMs = clockAt("02:14");
     const events = notes(60, nowMs, (nth) => (nth % 2 === 1 ? "ada" : "grace"));
     const input = withEvents(events, nowMs);
@@ -265,6 +265,14 @@ describe("one person\u2019s posts", () => {
     const second = postsPage(input, { by: "mallory", before: idOf(events, 11) });
     expect(second.newest).toEqual({ label: "Back to the newest", href: "/posts" });
     expect(texts(second)).toEqual(fromTo(10, 1));
+    // A team file written by hand may hold an entry without an id. The plain address is still everyone\u2019s page, not that entry\u2019s.
+    const noId = withEvents(events, nowMs, { people: [{ id: "ada", name: "Ada Example" }, { name: "Nobody Yet" }, { id: "grace", name: "Grace Example" }] });
+    expect(postsPage(noId)).toMatchObject({ title: "All posts", whose: { entries: [{ name: "Everyone", chosen: true }, { chosen: false }, { chosen: false }, { chosen: false }] } });
+    expect(texts(postsPage(noId))).toEqual(fromTo(60, 11));
+    // An id written by hand outside the tool\u2019s pattern stays one value in a link, so the link leads to that person and to no one else.
+    const oddId = withEvents([], nowMs, { people: [{ id: "ada", name: "Ada Example" }, { id: "g&by=ada", name: "Grace Example" }] });
+    expect(postsPage(oddId).whose.entries.map((entry) => entry.href)).toEqual(["/posts", "/posts?by=ada", "/posts?by=g%26by%3Dada"]);
+    expect(postsPage(oddId, { by: "g&by=ada" })).toMatchObject({ title: "Grace\u2019s posts", nothing: "Nothing from Grace yet." });
     expect(JSON.stringify(second)).not.toContain("mallory");
   });
 });
