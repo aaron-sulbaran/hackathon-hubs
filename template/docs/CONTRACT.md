@@ -123,8 +123,8 @@ A question whose title starts with `Design review:` is a design review: its `tex
 ```js
 foldEvents(events, team) => {
   items:     [{ id, title, lane, owner, status, due, area, why, createdAt, updatedAt, createdBy, notes: [event], comments: [event] }],
-  questions: [{ id, title, text, for, blocking, status: 'open'|'settled', askedBy, askedAt, answers: [event], settled: event|null }],
-  decisions: [{ id, title, text, why, affects, status: 'proposed'|'accepted'|'rejected', proposedBy, proposedAt, resolved: event|null, comments }],
+  questions: [{ id, title, text, for, blocking, status: 'open'|'settled', askedBy, askedVia, askedAt, answers: [event], settled: event|null }],
+  decisions: [{ id, title, text, why, affects, status: 'proposed'|'accepted'|'rejected', proposedBy, proposedVia, proposedAt, resolved: event|null, comments }],
   gates:     [{ id, title, criteria, due, status: 'open'|'proposed'|'passed'|'failed', history: [event] }],
   sessions:  [{ id, by, agent, focus, repo, branch, startedAt, lastAt, endedAt, summary }],
   people:    [{ ...teamPerson, openItems: [id], openQuestions: [id], activeSession: id|null, lastSeenAt (latest event by the person; events `./hub setup` writes, agent `hub-setup`, do not count), pulses: [pulse] }],
@@ -135,7 +135,7 @@ foldEvents(events, team) => {
 }
 ```
 
-`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected.
+`validateEvent(obj, { teamIds? }) => { ok: true, event } | { ok: false, reason }` lives in `lib/hub/schema.mjs`. The human-only rule is enforced there: `decision.accept`, `decision.reject`, `gate.pass`, `gate.fail` with `via: "agent"` are rejected. When `teamIds` is given, `by` must be in it. Over-long `title` and `text` are clipped, not rejected. A `title` is kept on one line: every run of whitespace and control characters in it becomes one space.
 
 Fold details (additive; the shapes above are the minimum):
 

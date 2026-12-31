@@ -90,6 +90,16 @@ export function eventRelPath(event) {
   return `events/${String(event.at).slice(0, 10)}/${event.id}.json`;
 }
 
+/**
+ * One line of a value: every run of whitespace and control characters becomes one space,
+ * then the ends are trimmed. A value that is not a string or a number gives an empty string.
+ * @param {unknown} value
+ */
+export function oneLine(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  return String(value).replace(/[\s\u0000-\u001F\u007F-\u009F]+/gu, ' ').trim();
+}
+
 /** @param {unknown} value @param {number} max */
 export function clip(value, max) {
   const text = String(value ?? '').replace(/\s+$/u, '');
@@ -205,7 +215,7 @@ export function validateEvent(obj, options = {}) {
   const event = {
     ...obj,
     v: 1,
-    title: clip(obj.title.trim(), TITLE_MAX),
+    title: clip(oneLine(obj.title), TITLE_MAX),
     data,
   };
   if (typeof obj.text === 'string') event.text = clip(obj.text, TEXT_MAX);
