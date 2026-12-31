@@ -22,6 +22,9 @@ import { spawnSync } from 'node:child_process';
 
 const HUB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_SCRIPTS = ['session-start.mjs', 'prompt-sync.mjs', 'stop-check.mjs'];
+// A command as this installer writes it: node, then the path to one of the hub's hook scripts, in quotes or not.
+// Anything else that only mentions such a path (another program, a file with a longer name) is a person's own.
+const OUR_COMMANDS = HOOK_SCRIPTS.map((script) => new RegExp(`^node\\s+"?[^"]*scripts/hooks/${script.replace('.', '\\.')}"?\\s*$`));
 export const GIT_HOOK_MARKER = '# hub-managed hook (hackathon hub)';
 const GIT_HOOKS = ['post-commit', 'post-checkout', 'pre-push'];
 
@@ -117,13 +120,19 @@ export function installHooks(argv) {
   }
 
   /** @param {any} hook */
-  const isOurHook = (hook) => HOOK_SCRIPTS.some((script) => String(hook.command ?? '').includes(`scripts/hooks/${script}`));
+  const isOurHook = (hook) => {
+    if (!hook || typeof hook !== 'object') return false;
+    // A path written on Windows has backslashes.
+    const command = String(hook.command ?? '').replaceAll('\\', '/');
+    return OUR_COMMANDS.some((ours) => ours.test(command));
+  };
   /** @param {any[]} groups */
   const withoutOurs = (groups) =>
     (Array.isArray(groups) ? groups : []).flatMap((group) => {
-      const groupHooks = group.hooks ?? [];
-      const theirHooks = groupHooks.filter((hook) => !isOurHook(hook));
-      if (theirHooks.length === groupHooks.length) return [group];
+      // An entry this script does not understand is the person's: it stays as it is.
+      if (!group || typeof group !== 'object' || !Array.isArray(group.hooks)) return [group];
+      const theirHooks = group.hooks.filter((hook) => !isOurHook(hook));
+      if (theirHooks.length === group.hooks.length) return [group];
       return theirHooks.length ? [{ ...group, hooks: theirHooks }] : [];
     });
 
@@ -139,13 +148,18 @@ export function installHooks(argv) {
   settings.hooks = hooks;
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
 
-  mkdirSync(dirname(settingsPath), { recursive: true });
   const temp = `${settingsPath}.${process.pid}.tmp`;
-  const existingMode = existsSync(settingsPath) ? statSync(settingsPath).mode & 0o777 : null;
-  writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n', { mode: existingMode ?? 0o666 });
-  // The mode given at creation is narrowed by the umask, so set the existing one exactly.
-  if (existingMode !== null) chmodSync(temp, existingMode);
-  renameSync(temp, settingsPath);
+  try {
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    const existingMode = existsSync(settingsPath) ? statSync(settingsPath).mode & 0o777 : null;
+    writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n', { mode: existingMode ?? 0o666 });
+    // The mode given at creation is narrowed by the umask, so set the existing one exactly.
+    if (existingMode !== null) chmodSync(temp, existingMode);
+    renameSync(temp, settingsPath);
+  } catch (writeError) {
+    rmSync(temp, { force: true });
+    return { data: null, error: `Could not write ${settingsPath} (${writeError instanceof Error ? writeError.message : writeError}). Nothing was changed.` };
+  }
 
   if (!isHub) {
     const gitDir = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: target, encoding: 'utf8' });
