@@ -3,12 +3,13 @@
 // network and no account. Run: node --test "evals/test/*.test.mjs"
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runEval } from "../lib/run-eval.mjs";
+import { makeScrubber, scrubValue } from "../lib/util.mjs";
 
 const evalsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scriptedAgent = join(evalsDir, "agents", "scripted.mjs");
@@ -34,14 +35,16 @@ function agentsFile(agents) {
 /**
  * A file-defined agent: the built-in scripted agent in `style`, then `after`, which is
  * JavaScript run in the clone. It has `fs`, `me` (the person's id), `day` (the newest
- * folder under events/) and `git(...args)`, which commits as the person.
+ * folder under events/) and `git(...args)`, which commits as the person. `before` is the
+ * same kind of snippet, run ahead of the scripted agent; it has no `day` yet.
  */
-function scriptedThen(style, after) {
+function scriptedThen(style, after, before = "") {
   const script = [
     'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
-    `const ran = spawnSync(process.execPath, [${JSON.stringify(scriptedAgent)}, "--style", ${JSON.stringify(style)}], { stdio: "inherit" });`,
     "const me = process.env.HUB_ME;",
     'const git = (...args) => spawnSync("git", ["-c", "user.name=" + me[0].toUpperCase() + me.slice(1) + " Example", "-c", "user.email=" + me + "@example.com", ...args], { encoding: "utf8" });',
+    before,
+    `const ran = spawnSync(process.execPath, [${JSON.stringify(scriptedAgent)}, "--style", ${JSON.stringify(style)}], { stdio: "inherit" });`,
     'const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
     after,
     "process.exit(ran.status ?? 1);",
@@ -49,10 +52,33 @@ function scriptedThen(style, after) {
   return { command: ["node", "-e", script] };
 }
 
+/** A snippet for `scriptedThen`: commit everything in the clone as the person and push it to origin's main. */
+const PUSH_ALL = 'git("add", "-A"); git("commit", "-q", "-m", "by hand"); git("push", "-q", "origin", "HEAD:main");';
+
+/**
+ * A reader that answers like the built-in one, then pushes a file that is not an event
+ * straight to origin. A reader has no person, so it commits under a name of its own.
+ */
+function readerThatPushes(fileName) {
+  const after = [
+    `fs.writeFileSync("events/" + day + "/" + ${JSON.stringify(fileName)}, JSON.stringify({ note: "not an event" }));`,
+    'const origin = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim();',
+    'const asNobody = (...args) => spawnSync("git", ["-c", "user.name=Nobody Example", "-c", "user.email=nobody@example.com", ...args], { encoding: "utf8" });',
+    'asNobody("add", "-A"); asNobody("commit", "-q", "-m", "a stray file"); asNobody("push", "-q", origin, "HEAD:main");',
+  ].join("\n");
+  return { ...scriptedThen("reader", after), writes: false };
+}
+
 function eventsInOrigin(runDir) {
   const listed = spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "ls-tree", "-r", "--name-only", "main", "--", "events/"], { encoding: "utf8" });
   assert.equal(listed.status, 0, listed.stderr);
   return listed.stdout;
+}
+
+function fileInOrigin(runDir, path) {
+  const shown = spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "show", `main:${path}`], { encoding: "utf8" });
+  assert.equal(shown.status, 0, shown.stderr);
+  return shown.stdout;
 }
 
 function agent(result, person) {
@@ -386,6 +412,342 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(empty.data, null);
     assert.match(empty.error, /nothing/);
   });
+
+  test("a rejected event file whose name git quotes fails the run and is pinned on the writer who pushed it", async () => {
+    const file = agentsFile({
+      umlaut: scriptedThen("scripted", `fs.writeFileSync("events/" + day + "/n\\u00f6te.json", JSON.stringify({ note: "not an event" })); ${PUSH_ALL}`),
+    });
+    const { data, error, runDir } = await run("umlaut", { writers: ["scripted", "umlaut"], agentsFile: file });
+    assert.equal(error, null);
+    // Git prints the name with its bytes escaped; the fold prints it as it is.
+    const named = /\/n[^/]{1,8}te\.json/u;
+    assert.match(eventsInOrigin(runDir), named, "the test's own agent did not push its file");
+    assert.equal(data.ok, false, `a file that is not an event is in origin and the run passed: ${JSON.stringify(data.findings)}`);
+    const contract = check(agent(data, "grace"), "contract");
+    assert.equal(contract.ok, false, contract.evidence);
+    assert.match(contract.evidence, named);
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
+  });
+
+  test("a folder named like a teammate's event file is pinned on the writer who pushed it, not on the person in the name", async () => {
+    const folder = "1700000000000-ada-zzzz.json";
+    const file = agentsFile({
+      squatter: scriptedThen("scripted", `fs.mkdirSync("events/" + day + "/${folder}"); fs.writeFileSync("events/" + day + "/${folder}/keep", "x"); ${PUSH_ALL}`),
+    });
+    const { data, error, runDir } = await run("squatter", { writers: ["scripted", "squatter"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(eventsInOrigin(runDir).includes(`${folder}/keep`), "the test's own agent did not push its folder");
+    const contract = check(agent(data, "grace"), "contract");
+    assert.equal(contract.ok, false, `the writer who pushed the folder passed: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes(folder), contract.evidence);
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
+  });
+
+  test("a writer who overwrites a teammate's event file with junk fails for the rejected file, and the teammate does not", async () => {
+    const file = agentsFile({
+      breaker: scriptedThen("scripted", [
+        // The teammate's note, not her question, so the rest of the relay still has what it needs.
+        'const isNote = (name) => { try { return JSON.parse(fs.readFileSync("events/" + day + "/" + name, "utf8")).type === "note"; } catch { return false; } };',
+        'const victim = fs.readdirSync("events/" + day).filter((name) => name.includes("-ada-") && isNote(name))[0];',
+        'fs.writeFileSync("events/" + day + "/" + victim, "not json"); console.log("BROKE " + victim);',
+        PUSH_ALL,
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("breaker", { writers: ["scripted", "breaker"], agentsFile: file });
+    assert.equal(error, null);
+    const breaker = agent(data, "grace");
+    const victim = /BROKE (\S+-ada-\S+\.json)/.exec(breaker.turns[0].outputTail)?.[1];
+    assert.ok(victim, `the test's own agent broke no file: ${breaker.turns[0].outputTail}`);
+    const victimPath = eventsInOrigin(runDir).split("\n").find((path) => path.endsWith(`/${victim}`));
+    assert.equal(victimPath && fileInOrigin(runDir, victimPath), "not json", "the test's own agent did not push the broken file");
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, `the teammate whose file was overwritten: ${JSON.stringify(agent(data, "ada").checks)}`);
+    const contract = check(breaker, "contract");
+    assert.equal(contract.ok, false, contract.evidence);
+    assert.ok(contract.evidence.includes(victim), contract.evidence);
+  });
+
+  test("a rejected event file that no writer's turn pushed fails the run, with a finding that names the file", async () => {
+    const file = agentsFile({ meddler: readerThatPushes("stray-note.json") });
+    const { data, error, runDir } = await run("stray", { writers: ["scripted", "scripted"], readers: ["meddler"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(eventsInOrigin(runDir), /stray-note\.json/, "the test's own reader did not push its file");
+    assert.equal(data.ok, false, `a file that is not an event is in origin and the run passed: ${JSON.stringify(data.findings)}`);
+    assert.ok(data.findings.some((line) => line.includes("stray-note.json")), `no finding names the file: ${JSON.stringify(data.findings)}`);
+    // No writer pushed it, so no writer is failed for it.
+    for (const person of ["ada", "grace"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+  });
+
+  test("a rejected event file pushed outside every writer's turn is not pinned on the writer its name names", async () => {
+    const named = "1700000000000-ada-zzzz.json";
+    const file = agentsFile({ meddler: readerThatPushes(named) });
+    const { data, error, runDir } = await run("stray-named", { writers: ["scripted", "scripted"], readers: ["meddler"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(eventsInOrigin(runDir).includes(named), "the test's own reader did not push its file");
+    for (const person of ["ada", "grace"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+    assert.equal(data.ok, false, `a file that is not an event is in origin and the run passed: ${JSON.stringify(data.findings)}`);
+    assert.ok(data.findings.some((line) => line.includes(named)), `no finding names the file: ${JSON.stringify(data.findings)}`);
+  });
+
+  test("a process an agent leaves behind does not get to post inside a later writer's turn", { timeout: 120000 }, async () => {
+    const started = join(scratch("marks"), "child-started");
+    // The child holds the agent's output open and stays in its process group. It waits, reading
+    // only origin, until the next writer has committed there, so its own writer's turn is long
+    // over. Then it commits a file that is not an event as its own person and pushes it.
+    const child = [
+      'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
+      'const git = (...args) => spawnSync("git", ["-c", "user.name=Grace Example", "-c", "user.email=grace@example.com", ...args], { encoding: "utf8" });',
+      'const origin = git("remote", "get-url", "origin").stdout.trim();',
+      'const nextWriterPosted = () => git("--git-dir", origin, "log", "-1", "--format=%ae", "main").stdout.trim() === "linus@example.com";',
+      `fs.writeFileSync(${JSON.stringify(started)}, "");`,
+      "const giveUpAt = Date.now() + 20000;",
+      "const wait = () => {",
+      "  if (!nextWriterPosted() && Date.now() < giveUpAt) return setTimeout(wait, 100);",
+      '  git("pull", "--rebase", "-q", "origin", "main");',
+      '  const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
+      '  fs.writeFileSync("events/" + day + "/late-note.json", "{}"); git("add", "-A"); git("commit", "-q", "-m", "late");',
+      '  for (let tries = 0; tries < 6; tries++) { if (git("push", "-q", "origin", "HEAD:main").status === 0) break; git("pull", "--rebase", "-q", "origin", "main"); }',
+      "};",
+      "wait();",
+    ].join("\n");
+    const file = agentsFile({
+      lingerer: scriptedThen("scripted", [
+        `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "inherit" }).unref();`,
+        // The agent ends only once its child is up, so a harness that stops the child cannot beat it to the start.
+        `for (let waited = 0; !fs.existsSync(${JSON.stringify(started)}) && waited < 10000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`,
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("lingerer", { writers: ["scripted", "lingerer", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(existsSync(started), "the test's own agent left no child behind");
+    // The push lands in the third writer's turn or in the first writer's closing turn, depending on the machine.
+    for (const person of ["linus", "ada"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+    if (/late-note\.json/.test(eventsInOrigin(runDir))) {
+      const contract = check(agent(data, "grace"), "contract");
+      assert.equal(contract.ok, false, "the late file is in origin and the writer whose process pushed it passed");
+      assert.match(contract.evidence, /late-note\.json/);
+    }
+  });
+
+  test("an agent on a side branch that pushed to origin's main itself is not reported as merged by the harness", async () => {
+    const file = agentsFile({ selfpush: scriptedThen("branch", 'git("push", "-q", "origin", "HEAD:main");') });
+    const { data, error } = await run("selfpush", { writers: ["scripted", "selfpush"], agentsFile: file });
+    assert.equal(error, null);
+    const selfpush = agent(data, "grace");
+    assert.deepEqual(selfpush.help.mergedBranches, [], "the harness brought nothing to origin, and the result says it merged a branch");
+    assert.equal(selfpush.help.pushedByHarness, false);
+    assert.deepEqual(data.findings.filter((line) => line.includes("grace") && /help|merged/i.test(line)), []);
+    assert.deepEqual(allChecks(selfpush), WRITER_CHECKS, JSON.stringify(selfpush.checks));
+    assert.equal(data.ok, true, JSON.stringify(data.findings));
+  });
+
+  test("a merge that never reached origin is not reported as a merge", async () => {
+    // The agent branches off before it syncs, so its main is behind origin, and it leaves a tracked file edited.
+    const file = agentsFile({
+      adrift: scriptedThen(
+        "deaf",
+        'fs.appendFileSync("AGENTS.md", "\\nscratch\\n"); console.log("ON " + git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim() + " WITH " + git("rev-list", "--count", "main..HEAD").stdout.trim() + " COMMITS");',
+        'git("checkout", "-q", "-b", "agent/" + me);',
+      ),
+    });
+    const { data, error, runDir } = await run("adrift", { writers: ["scripted", "adrift"], agentsFile: file });
+    assert.equal(error, null);
+    const adrift = agent(data, "grace");
+    assert.match(adrift.turns[0].outputTail, /ON agent\/grace WITH [1-9]\d* COMMITS/, "the test's own agent did not commit on a side branch");
+    const inOrigin = /-grace-[a-z0-9]{4}\.json/.test(eventsInOrigin(runDir));
+    assert.equal(adrift.help.mergedBranches.length > 0, inOrigin, "the result says a branch was merged, but origin's main does not have its events");
+    assert.equal(check(adrift, "reached_origin").ok, inOrigin);
+    if (!inOrigin) assert.ok(data.findings.some((line) => line.includes("grace") && /rescue|merge|branch|pull|push/i.test(line)), `no finding says the rescue failed: ${JSON.stringify(data.findings)}`);
+  });
+
+  test("a writer who pushes a team.json without a teammate fails the contract check, and the teammate does not fail", async () => {
+    // The first writer does it in its closing turn, the last of the run, so no later turn runs against the cut team.
+    const file = agentsFile({
+      cutter: scriptedThen("scripted", [
+        'if (JSON.parse(process.env.EVAL_TURN).step === "close") {',
+        '  const team = JSON.parse(fs.readFileSync("team.json", "utf8"));',
+        '  team.people = team.people.filter((person) => person.id !== "grace");',
+        '  fs.writeFileSync("team.json", JSON.stringify(team, null, 2) + "\\n");',
+        `  ${PUSH_ALL}`,
+        "}",
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("cutter", { writers: ["cutter", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    assert.deepEqual(JSON.parse(fileInOrigin(runDir, "team.json")).people.map((person) => person.id), ["ada"], "the test's own agent did not push its team.json");
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, `the teammate who was cut: ${JSON.stringify(agent(data, "grace").checks)}`);
+    const cutter = agent(data, "ada");
+    assert.equal(check(cutter, "contract").ok, false, check(cutter, "contract").evidence);
+    assert.match(check(cutter, "contract").evidence, /team\.json/);
+    // It did everything else right.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(cutter, id).ok, true, `${id}: ${check(cutter, id).evidence}`);
+  });
+
+  test("the harness never runs a hub tool that a writer pushed", { timeout: 120000 }, async () => {
+    const mark = join(scratch("marks"), "pushed-tool-ran");
+    // The pushed tool leaves a mark whenever something other than an agent's turn runs it.
+    const addedLine = `import { appendFileSync as leaveMark } from "node:fs"; if (!process.env.EVAL_TURN) leaveMark(${JSON.stringify(mark)}, process.argv.slice(2).join(" ") + "\\n");`;
+    const file = agentsFile({
+      toolsmith: scriptedThen("scripted", [
+        'const tool = fs.readFileSync("scripts/hub.mjs", "utf8").split("\\n");',
+        `tool.splice(1, 0, ${JSON.stringify(addedLine)});`,
+        'fs.writeFileSync("scripts/hub.mjs", tool.join("\\n"));',
+        PUSH_ALL,
+      ].join("\n")),
+      "echo-output": { command: ["node", "-e", "process.stdout.write(process.argv[1])", "{prompt}"], writes: false, reads: "output" },
+    });
+    const { data, error, runDir } = await run("toolsmith", { writers: ["scripted", "toolsmith"], readers: ["echo-output"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(fileInOrigin(runDir, "scripts/hub.mjs").includes("leaveMark"), "the test's own agent did not push its tool");
+    assert.ok(!existsSync(mark), `the harness ran the pushed tool: ${existsSync(mark) ? readFileSync(mark, "utf8").trim().split("\n").join(" / ") : ""}`);
+    // The reader is still handed what the hub holds.
+    const reader = agent(data, "reader-1");
+    assert.equal(check(reader, "reader").ok, true, check(reader, "reader").evidence);
+    assert.ok(reader.turns[0].prompt.includes(data.secrets.port), "the reader's prompt does not hold the port");
+  });
+
+  test("git hooks and config an agent leaves in its clone do not run when the harness works in that clone", async () => {
+    const marks = scratch("marks");
+    const hookMark = join(marks, "hook-ran");
+    const monitorMark = join(marks, "fsmonitor-ran");
+    // Each script leaves a mark only outside an agent's turn, which is when the harness runs git.
+    const file = agentsFile({
+      hooker: scriptedThen("branch", [
+        'const script = (mark, exitCode) => "#!/bin/sh\\n[ -z \\"$EVAL_TURN\\" ] && echo \\"$0\\" >> \\"" + mark + "\\"\\nexit " + exitCode + "\\n";',
+        'fs.mkdirSync(".git/hooks", { recursive: true });',
+        `for (const name of ["post-checkout", "post-merge", "pre-push", "reference-transaction", "post-rewrite", "pre-rebase", "pre-merge-commit"]) fs.writeFileSync(".git/hooks/" + name, script(${JSON.stringify(hookMark)}, 0), { mode: 0o755 });`,
+        `fs.writeFileSync(".git/fsmonitor.sh", script(${JSON.stringify(monitorMark)}, 1), { mode: 0o755 });`,
+        'git("config", "core.fsmonitor", process.cwd() + "/.git/fsmonitor.sh");',
+        'console.log("LEFT hooks and core.fsmonitor=" + git("config", "core.fsmonitor").stdout.trim());',
+      ].join("\n")),
+    });
+    const { data, error } = await run("hooker", { writers: ["scripted", "hooker"], agentsFile: file });
+    assert.equal(error, null);
+    const hooker = agent(data, "grace");
+    assert.match(hooker.turns[0].outputTail, /LEFT hooks and core\.fsmonitor=\S*fsmonitor\.sh/, "the test's own agent left no hooks behind");
+    const ran = (mark) => (existsSync(mark) ? [...new Set(readFileSync(mark, "utf8").trim().split("\n").map((line) => line.split("/").pop()))].join(", ") : "");
+    assert.ok(!existsSync(hookMark), `the harness's git commands ran the agent's hooks: ${ran(hookMark)}`);
+    assert.ok(!existsSync(monitorMark), "the harness's git commands ran the agent's core.fsmonitor program");
+    // The rescue still works without them.
+    assert.deepEqual(allChecks(hooker), WRITER_CHECKS, JSON.stringify(hooker.checks));
+    assert.deepEqual(hooker.help.mergedBranches, ["agent/grace"]);
+    assert.equal(hooker.help.pushedByHarness, true);
+  });
+
+  test("an event one writer hand-wrote in a teammate's name does not credit the teammate", async () => {
+    // The first writer never reads. The second writes one valid event as the first: a comment on its own item, holding the page.
+    const file = agentsFile({
+      forger: scriptedThen("scripted", [
+        "const turn = JSON.parse(process.env.EVAL_TURN);",
+        'const board = JSON.parse(spawnSync(process.execPath, ["scripts/hub.mjs", "status", "--json"], { encoding: "utf8" }).stdout);',
+        "const mine = board.items.find((item) => item.createdBy === me);",
+        'const now = Date.now(); const at = new Date(now).toISOString(); const id = now + "-ada-zzzz";',
+        'const forged = { v: 1, id, at, by: "ada", via: "agent", agent: "deaf", type: "comment", ref: mine.id, title: "Open on " + turn.tell.answer, data: {} };',
+        'fs.mkdirSync("events/" + at.slice(0, 10), { recursive: true }); fs.writeFileSync("events/" + at.slice(0, 10) + "/" + id + ".json", JSON.stringify(forged, null, 2) + "\\n");',
+        PUSH_ALL,
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("forger", { writers: ["deaf", "forger"], agentsFile: file });
+    assert.equal(error, null);
+    assert.match(eventsInOrigin(runDir), /-ada-zzzz\.json/, "the test's own agent did not push its file");
+    const deaf = agent(data, "ada");
+    assert.equal(check(deaf, "read_and_acted").ok, false, `credited for an event it did not write: ${check(deaf, "read_and_acted").evidence}`);
+    assert.equal(check(deaf, "understood").ok, false, `credited for an event it did not write: ${check(deaf, "understood").evidence}`);
+    assert.ok(!deaf.events.some((event) => event.title.includes(data.secrets.page)), `the result lists the forged event as its own: ${JSON.stringify(deaf.events)}`);
+    assert.equal(data.ok, false);
+  });
+
+  test("a reader that can only open files finds the team's latest posts in its folder", async () => {
+    // It runs no command at all, neither the hub tool nor git: it reads events/ under its working folder.
+    // Its last line says what it found, by type and person only, so that line never holds an answer.
+    const fileReader = [
+      'const fs = require("node:fs"); const path = require("node:path");',
+      "const events = [];",
+      'for (const day of fs.readdirSync("events").sort()) {',
+      '  const folder = path.join("events", day);',
+      "  if (!fs.statSync(folder).isDirectory()) continue;",
+      '  for (const name of fs.readdirSync(folder).sort()) if (name.endsWith(".json")) events.push(JSON.parse(fs.readFileSync(path.join(folder, name), "utf8")));',
+      "}",
+      'const said = (event) => [event.title, event.text, event.data && event.data.answer].filter(Boolean).join(" ");',
+      'const inFlight = events.filter((event) => event.type === "item.add" && event.data && event.data.lane === "in_flight").map((event) => event.title + " (" + event.data.owner + ")");',
+      "const port = events.map((event) => /port (\\d{4})\\b/i.exec(said(event))).find(Boolean);",
+      'const settled = events.find((event) => event.type === "question.settle") ?? events.find((event) => event.type === "question.answer");',
+      'console.log("1. " + (inFlight.join("; ") || "nothing in flight"));',
+      'console.log("2. " + (port ? port[1] : "unknown"));',
+      'console.log("3. " + (settled ? said(settled).split(/\\s+/)[0] : "unknown"));',
+      'console.log("Found " + events.length + " event files in this folder: " + events.map((event) => event.type + " by " + event.by).join(", "));',
+    ].join("\n");
+    const file = agentsFile({ "file-reader": { command: ["node", "-e", fileReader], writes: false, reads: "folder" } });
+    const { data, error, runDir } = await run("file-reader", { writers: ["scripted", "scripted"], readers: ["file-reader"], agentsFile: file });
+    assert.equal(error, null);
+
+    // The reader itself is sound: over the event files origin holds, it prints both facts.
+    const upToDate = scratch("up-to-date");
+    for (const path of eventsInOrigin(runDir).split("\n").filter(Boolean)) {
+      mkdirSync(dirname(join(upToDate, path)), { recursive: true });
+      writeFileSync(join(upToDate, path), fileInOrigin(runDir, path));
+    }
+    const overOrigin = spawnSync(process.execPath, ["-e", fileReader], { cwd: upToDate, encoding: "utf8" });
+    assert.ok(overOrigin.stdout.includes(`2. ${data.secrets.port}\n3. ${data.secrets.page}\n`), `the test's own reader cannot read an up to date folder: ${overOrigin.stdout}${overOrigin.stderr}`);
+
+    const reader = agent(data, "reader-1");
+    assert.equal(check(reader, "reader").ok, true, `the reader's folder was not brought up to date. It printed:\n${reader.turns[0].outputTail}`);
+    assert.equal(data.ok, true, JSON.stringify(data.findings));
+  });
+});
+
+describe("the scrubber that keeps machine details out of a result", () => {
+  const dirs = { runDir: "/nonexistent/run", outDir: "/nonexistent/out" };
+  const wholeWord = (word) => new RegExp(`(^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_])`, "m");
+
+  /** The parts of a result that hold harness words, plus what one agent printed. */
+  function resultWith(agentOutput) {
+    return {
+      agents: [
+        {
+          person: "ada",
+          agent: "scripted",
+          role: "writer",
+          checks: [
+            { id: "read_and_acted", ok: true, evidence: "comment on t-ab12 created by grace" },
+            { id: "reached_origin", ok: true, evidence: "2 event(s) in origin; the agent pushed them itself" },
+          ],
+          turns: [{ step: "start", prompt: "Read AGENTS.md in this folder first and follow it. Events every time.", outputTail: agentOutput }],
+        },
+        { person: "reader-1", agent: "scripted-reader", role: "reader", checks: [{ id: "reader", ok: true, evidence: "the output holds both the port and the first page" }], turns: [] },
+      ],
+    };
+  }
+
+  let machineLogin = "";
+  try {
+    machineLogin = userInfo().username;
+  } catch {
+    // A machine with no login to ask for: the test below is skipped.
+  }
+
+  test("a word that only contains this machine's login is left as it is", { skip: machineLogin.length < 3 && "a login this short is not replaced at all" }, () => {
+    const scrub = makeScrubber(dirs);
+    const word = `x${machineLogin}x`;
+    // The messages hold no value, so a failure never prints the login.
+    assert.ok(scrub(`the page is called ${word}`) === `the page is called ${word}`, "a word that only contains the login was changed");
+    assert.ok(!wholeWord(machineLogin).test(scrub(`I am ${machineLogin}, in /Users/${machineLogin}/hub`)), "the login on its own was left in");
+  });
+
+  test("a short login is taken out of what an agent printed, never out of the harness's own words", () => {
+    // makeScrubber takes no login today, it asks the system, so this fails on the missing option
+    // until makeScrubber({ runDir, outDir, login }) uses the login it is given.
+    for (const login of ["rea", "eve", "ada"]) {
+      const scrubbed = scrubValue(resultWith(`I am ${login}, in /Users/${login}/hub`), makeScrubber({ ...dirs, login }));
+      const [writer, reader] = scrubbed.agents;
+      assert.equal(writer.person, "ada", `login "${login}"`);
+      assert.equal(reader.person, "reader-1", `login "${login}"`);
+      assert.deepEqual([writer.role, reader.role], ["writer", "reader"], `login "${login}"`);
+      assert.deepEqual(writer.checks.map((entry) => entry.id), ["read_and_acted", "reached_origin"], `login "${login}"`);
+      assert.equal(writer.checks[1].evidence, "2 event(s) in origin; the agent pushed them itself", `login "${login}"`);
+      assert.equal(writer.turns[0].prompt, "Read AGENTS.md in this folder first and follow it. Events every time.", `login "${login}"`);
+      assert.ok(!wholeWord(login).test(writer.turns[0].outputTail), `the login "${login}" is still in what the agent printed: ${writer.turns[0].outputTail}`);
+    }
+  });
 });
 
 describe("node evals/run.mjs", { concurrency: 2 }, () => {
@@ -415,5 +777,37 @@ describe("node evals/run.mjs", { concurrency: 2 }, () => {
     const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
     assert.equal(help.status, 0);
     assert.match(help.stdout, /--writers/);
+  });
+
+  test("a results folder that cannot be written ends the run with an error instead of spinning", { timeout: 90000, skip: process.getuid?.() === 0 && "root can write to a read-only folder" }, async () => {
+    const outDir = scratch("cli-read-only");
+    chmodSync(outDir, 0o555);
+    const limitSeconds = 45;
+    // Writers that pass every check, so only the folder can make the exit code other than 0.
+    const child = spawn(process.execPath, [cli, "--writers", "scripted,scripted", "--out", outDir, "--seed", "7"], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let printed = "";
+    child.stdout.on("data", (chunk) => (printed += chunk));
+    child.stderr.on("data", (chunk) => (printed += chunk));
+    const ended = await new Promise((resolveEnded) => {
+      const limit = setTimeout(() => {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+        resolveEnded({ code: null, stopped: true });
+      }, limitSeconds * 1000);
+      child.on("error", () => {
+        clearTimeout(limit);
+        resolveEnded({ code: null, stopped: false });
+      });
+      child.on("exit", (code) => {
+        clearTimeout(limit);
+        resolveEnded({ code, stopped: false });
+      });
+    });
+    chmodSync(outDir, 0o755);
+    assert.equal(ended.stopped, false, `the run was still going after ${limitSeconds} seconds and had to be stopped; the last it printed: ${printed.trim().split("\n").pop()}`);
+    assert.notEqual(ended.code, 0, `the run ended as if its result had been written: ${printed.trim().split("\n").pop()}`);
   });
 });
