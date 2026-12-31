@@ -209,6 +209,16 @@ describe("the clock", () => {
     expect(homeClock(momentInput("closed")).kind).toBe("closed");
   });
 
+  it("never shows 0 while there is time left", () => {
+    const second = 1_000;
+    for (const left of [1, 30, 59]) {
+      expect(homeClock(bare(deadlineMs - left * second))).toMatchObject({ kind: "running", big: ["1", "min"], label: "1 minute" });
+      expect(homeClock(bare(startMs - left * second))).toMatchObject({ kind: "before", big: ["1", "min until hacking starts"], label: "1 minute until hacking starts" });
+      expect(homeClock(marked(bare(deadlineMs - left * second), deadlineMs - 60 * MIN)).lines).toEqual(["Marked by Ada, from the board.", "Submissions close in 1 minute"]);
+      expect(homeClock(marked(bare(deadlineMs + 30 * MIN), deadlineMs - left * second)).lines).toEqual(["Just before the deadline.", "Marked by Ada, from the board."]);
+    }
+  });
+
   it("counts again when the mark is taken back", () => {
     const mark = ev(clockAt("08:41"), "ada", "web", "submission.mark", "Marked the project as submitted.");
     const back = ev(clockAt("08:45"), "ada", "web", "submission.clear", "Took back the submitted mark.");
@@ -410,6 +420,14 @@ describe("needs you", () => {
     expect(nothingNeeded(momentInput("submitted", { agenda: [past, expo] }))).toEqual({ sentence: "Nothing needs you.", small: "Next: 10:00 AM Expo and judging, main hall." });
     expect(nothingNeeded(momentInput("submitted", { agenda: [] })).sentence).toBe("Nothing needs you.");
   });
+
+  it("names the day of what comes next when it is another day, and passes over the deadline once the project is marked", () => {
+    const closes: AgendaEntry = { id: "config-submit", title: "Submissions close", kind: "deadline", startMs: deadlineMs, endMs: deadlineMs, point: true, where: null, source: "deadline" };
+    const expo: AgendaEntry = { id: "calendar-0", title: "Expo and judging, main hall", kind: "event", startMs: clockAt("10:00"), endMs: clockAt("12:00"), point: false, where: null, source: "calendar" };
+    expect(nothingNeeded(bare(deadlineMs - 12 * 60 * MIN, { agenda: [closes, expo] })).small).toBe("Next: Sun 9:00 AM Submissions close.");
+    expect(nothingNeeded(bare(clockAt("02:14"), { agenda: [closes, expo] })).small).toBe("Next: 9:00 AM Submissions close.");
+    expect(nothingNeeded(momentInput("submitted", { agenda: [closes, expo] })).small).toBe("Next: 10:00 AM Expo and judging, main hall.");
+  });
 });
 
 describe("who is on what", () => {
@@ -453,6 +471,14 @@ describe("who is on what", () => {
     // The same path in two different repos is not the same file.
     const samePath = homePeople({ ...bare(nowMs), board: fold([inRepo(5, "ada", "open-late", ["app/layout.tsx", "app/page.tsx"]), inRepo(5, "grace", "site", ["app/page.tsx"])], nowMs) });
     expect(samePath.map((person) => [person.file, person.overlaps])).toEqual([["app/layout.tsx and 1 more", []], ["app/page.tsx", []], [null, []]]);
+  });
+
+  it("names everybody else in a file, in team order, with commas and one and", () => {
+    const nowMs = clockAt("02:14");
+    const four = { people: [...team.people, { id: "hedy", name: "Hedy Example" }] };
+    const pulses = ["hedy", "linus", "grace", "ada"].map((by, index) => ev(nowMs - (9 - index) * MIN, by, "agent", "pulse", "pulse", { data: { repo: "open-late", branch: `${by}/work`, files: ["app/page.tsx"] } }));
+    const people = homePeople({ ...bare(nowMs), board: foldEvents(pulses, four, { now: nowMs }) as unknown as Board });
+    expect(people.map((person) => person.overlaps)).toEqual([["Same file as Grace, Linus and Hedy: app/page.tsx"], ["Same file as Ada, Linus and Hedy: app/page.tsx"], ["Same file as Ada, Grace and Hedy: app/page.tsx"], ["Same file as Ada, Grace and Linus: app/page.tsx"]]);
   });
 
   it("shows one file a person has open, a shared one before the first, and says how many more there are", () => {
@@ -557,6 +583,16 @@ describe("latest posts", () => {
     expect(says("grace", "agent", "note", "Seed data loaded, 412 stores.")).toMatchObject({ text: "Seed data loaded, 412 stores.", ref: null, about: null, name: "Grace" });
   });
 
+  it("does not show a title the tool made up from what an update changed", () => {
+    const nowMs = clockAt("02:14");
+    const added = ev(nowMs - 60 * MIN, "linus", "agent", "item.add", "Deploy the demo build", { ref: "t-depl", data: { owner: "linus" } });
+    const update = (title: string, data: Record<string, unknown>) => homePosts({ ...bare(nowMs), board: fold([added, ev(nowMs - MIN, "linus", "agent", "item.update", title, { ref: "t-depl", data })], nowMs) }).posts[0]?.text;
+    expect(update("lane: in_flight", { lane: "in_flight" })).toBe("Updated: Deploy the demo build");
+    expect(update("lane: done", { lane: "done" })).toBe("Done: Deploy the demo build");
+    expect(update("lane: in_flight, status: Waiting for the build", { lane: "in_flight", status: "Waiting for the build" })).toBe("Updated: Deploy the demo build. Waiting for the build");
+    expect(update("Moved it to the new account", { lane: "in_flight", status: "Testing" })).toBe("Updated: Deploy the demo build. Moved it to the new account");
+  });
+
   it("shows the six newest and says when there are older ones", () => {
     const nowMs = clockAt("02:14");
     for (let count = 0; count <= 10; count += 1) {
@@ -594,6 +630,12 @@ describe("schedule", () => {
     expect(homeSchedule(before).rows.map((row) => row.at)).toEqual(["Fri 8:00 PM", "Sun 6:00 AM", "Sun 7:00 AM", "Sun 8:00 AM"]);
   });
 
+  it("names the day of a row on another day than today, also once hacking has started", () => {
+    expect(homeSchedule(bare(deadlineMs - 12 * 60 * MIN, { agenda: sunday })).rows.map((row) => row.at)).toEqual(["Sun 6:00 AM", "Sun 7:00 AM", "Sun 8:00 AM", "Sun 9:00 AM"]);
+    const late = [entry("c-9", "Midnight snack", clockAt("00:00") - 60 * MIN, 30), ...sunday];
+    expect(homeSchedule(bare(clockAt("00:00") - 3 * 60 * MIN, { agenda: late })).rows.map((row) => row.at)).toEqual(["11:00 PM", "Sun 6:00 AM", "Sun 7:00 AM", "Sun 8:00 AM"]);
+  });
+
   it("says so when there is no schedule, or nothing is left of it, and leads to the whole of it", () => {
     for (const agenda of [[], undefined]) expect(homeSchedule(bare(clockAt("06:30"), { agenda }))).toEqual({ rows: [], empty: "No schedule yet. Ask your agent to add the event\u2019s schedule to the hub." });
     expect(homeSchedule(bare(clockAt("16:30"), { agenda: sunday }))).toEqual({ rows: [], empty: "Nothing left on the schedule." });
@@ -615,6 +657,15 @@ describe("handbook", () => {
   it("skips the paragraph under the title and takes the next block: three lines of a list cut at 90, a paragraph cut at 180", () => {
     expect(lines(rules)).toEqual([["Teams have one to four people.", "Everyone must be registered before Saturday noon, see submission.", "All code must be written during the event, except open source libraries and whatever\u2026"]]);
     expect(lines(judging)).toEqual([["Three judges visit each table for four minutes, then ask questions for two. They score how well the demo works, how clear the problem is, and whether the team can say what they\u2026"]]);
+  });
+
+  it("keeps the underscore in a name, and shows a link by its words", () => {
+    const body = "What the organizers allow.\n\n- Use `lib/my_file_name.ts` and _only_ that.\n- Submit on [the form](https://form.example/a_b) by nine.\n- Set HUB_KEY, see [[kb/submission]].";
+    expect(lines(page("rules", "Rules", "2027-01-15", body))).toEqual([["Use lib/my_file_name.ts and only that.", "Submit on the form by nine.", "Set HUB_KEY, see submission."]]);
+    const many = Array.from({ length: 15 }, (_, index) => `## Sponsor track number ${index + 1}\n\n- Prize:`).join("\n\n");
+    const [line = ""] = lines(page("tracks", "Tracks", "2027-01-15", `Every track.\n\n${many}`))[0] ?? [];
+    expect(line.length).toBeLessThanOrEqual(181);
+    expect(line.endsWith("\u2026")).toBe(true);
   });
 
   it("names the tracks by their headings", () => {
