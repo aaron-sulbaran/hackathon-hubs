@@ -39,9 +39,10 @@ const FROM: Record<Via, string> = { agent: "", web: "from the board", human: "by
 const ACCEPTED = "Accepted";
 const REJECTED = "Rejected";
 
+/** Whoever a sentence speaks about: told apart from a teammate with the same first name, as in the list of names. */
 function nameOf(board: Board, id: string): string {
   const person = board.people.find((candidate) => candidate.id === id);
-  return firstName(person?.name ?? id);
+  return person ? nameToPick(person, board.people) : firstName(id);
 }
 
 function isOnTheTeam(board: Board, id: string): boolean {
