@@ -118,6 +118,19 @@ describe("web event input", () => {
     expect(buildWebEvent({ by: "grace", type: "gate.pass", ref: "g-dddd", title: "Passed" }, ids).data?.via).toBe("web");
   });
 
+  it("lets a person mark the project as submitted, and take it back, with no ref", () => {
+    for (const type of ["submission.mark", "submission.clear"]) {
+      const built = buildWebEvent({ by: "grace", type, title: "Submitted" }, ids);
+      expect(built.error).toBeNull();
+      expect(built.data).toMatchObject({ via: "web", by: "grace", type, title: "Submitted" });
+      expect(built.data?.ref).toBeUndefined();
+    }
+    const mark = buildWebEvent({ by: "grace", type: "submission.mark", title: "Submitted" }, ids).data!;
+    const after = foldEvents([...events, mark], team) as unknown as Board;
+    expect(after.submission).toEqual({ at: mark.at, by: "grace", via: "web", title: "Submitted" });
+    expect((foldEvents(events, team) as unknown as Board).submission).toBeNull();
+  });
+
   it("refuses strangers, agent-only types, and missing refs", () => {
     expect(buildWebEvent({ by: "mallory", type: "comment", ref: "t-aaaa", title: "hi" }, ids).error).toMatch(/not on the team/);
     expect(buildWebEvent({ by: "ada", type: "session.start", title: "x" }, ids).error).toBeTruthy();
