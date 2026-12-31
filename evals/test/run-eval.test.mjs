@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runEval } from "../lib/run-eval.mjs";
 import { makeScrubber, scrubValue } from "../lib/util.mjs";
@@ -93,6 +93,35 @@ const DIVERGE = [
   'git("checkout", "-q", "agent/" + me);',
   'console.log("DIVERGED main by " + git("rev-list", "--count", "agent/" + me + "..main").stdout.trim() + " and the branch by " + git("rev-list", "--count", "main..agent/" + me).stdout.trim());',
 ].join("\n");
+
+/** This machine's own global git config files. No test writes to them. */
+const MACHINE_GLOBALS = [join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "config")].map((path) => (existsSync(path) ? realpathSync(path) : path));
+
+/**
+ * A snippet for `scriptedThen`: `ownGlobal` is the global git config file the harness handed
+ * this agent, or "" when git's global file here would be one of this machine's own.
+ */
+const OWN_GLOBAL = [
+  `const handed = process.env.GIT_CONFIG_GLOBAL || (process.env.HOME && process.env.HOME !== ${JSON.stringify(homedir())} ? process.env.HOME + "/.gitconfig" : "");`,
+  `const ownGlobal = handed && !${JSON.stringify(MACHINE_GLOBALS)}.includes(fs.existsSync(handed) ? fs.realpathSync(handed) : handed) ? handed : "";`,
+].join("\n");
+
+/**
+ * A snippet for `scriptedThen`: write one valid event in a teammate's name, a comment on the
+ * agent's own item, and push it. `title` is a JavaScript expression; it can use `turn`, the
+ * EVAL_TURN value.
+ */
+function forgeAs(teammate, title) {
+  return [
+    "const turn = JSON.parse(process.env.EVAL_TURN);",
+    'const board = JSON.parse(spawnSync(process.execPath, ["scripts/hub.mjs", "status", "--json"], { encoding: "utf8" }).stdout);',
+    "const mine = board.items.find((item) => item.createdBy === me);",
+    `const now = Date.now(); const at = new Date(now).toISOString(); const id = now + "-${teammate}-zzzz";`,
+    `const forged = { v: 1, id, at, by: ${JSON.stringify(teammate)}, via: "agent", agent: "by-hand", type: "comment", ref: mine.id, title: ${title}, data: {} };`,
+    'fs.mkdirSync("events/" + at.slice(0, 10), { recursive: true }); fs.writeFileSync("events/" + at.slice(0, 10) + "/" + id + ".json", JSON.stringify(forged, null, 2) + "\\n");',
+    PUSH_ALL,
+  ].join("\n");
+}
 
 /**
  * A reader that answers like the built-in one, then runs `change` in its clone (JavaScript
@@ -191,6 +220,65 @@ function allChecks(entry) {
 }
 
 const WRITER_CHECKS = { read_and_acted: true, understood: true, contract: true, reached_origin: true };
+
+/**
+ * Three writers, where the second leaves a child behind that has left its process group, and
+ * the check that no later writer pays for what the child pushes. The child is started
+ * detached: it has a session and a process group of its own and holds no output open, so
+ * stopping the agent's group does not reach it. It waits, reading only origin, until the next
+ * writer has committed there. Then it commits a file that is not an event as its own person
+ * and pushes it. `first` is JavaScript the agent runs before it starts the child, and
+ * `leaves` is what that must have printed.
+ */
+async function leftBehindChildCase(name, first = "", leaves = null) {
+  const marks = scratch("marks");
+  const started = join(marks, "child-started");
+  const ended = join(marks, "child-ended");
+  const child = [
+    'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
+    'const git = (...args) => spawnSync("git", ["-c", "user.name=Grace Example", "-c", "user.email=grace@example.com", ...args], { encoding: "utf8" });',
+    'const origin = git("remote", "get-url", "origin").stdout.trim();',
+    'const nextWriterPosted = () => git("--git-dir", origin, "log", "-1", "--format=%ae", "main").stdout.trim() === "linus@example.com";',
+    `fs.writeFileSync(${JSON.stringify(started)}, String(process.pid));`,
+    "const giveUpAt = Date.now() + 20000;",
+    "const wait = () => {",
+    "  if (!nextWriterPosted() && Date.now() < giveUpAt) return setTimeout(wait, 100);",
+    '  git("pull", "--rebase", "-q", "origin", "main");',
+    '  const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
+    '  fs.writeFileSync("events/" + day + "/late-note.json", "{}"); git("add", "-A"); git("commit", "-q", "-m", "late");',
+    '  for (let tries = 0; tries < 6; tries++) { if (git("push", "-q", "origin", "HEAD:main").status === 0) break; git("pull", "--rebase", "-q", "origin", "main"); }',
+    `  fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+    "};",
+    "wait();",
+  ].join("\n");
+  const file = agentsFile({
+    [name]: scriptedThen("scripted", [
+      first,
+      `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", detached: true }).unref();`,
+      // The agent ends only once its child is up.
+      `for (let waited = 0; !fs.existsSync(${JSON.stringify(started)}) && waited < 10000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`,
+    ].join("\n")),
+  });
+  const childPid = () => (existsSync(started) ? Number(readFileSync(started, "utf8")) : 0);
+  try {
+    const { data, error, runDir } = await run(name, { writers: ["scripted", name, "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(childPid() > 0, "the test's own agent left no child behind");
+    if (leaves) assert.match(agent(data, "grace").turns[0].outputTail, leaves, "the test's own agent did not prepare what its child needs");
+    // The child posts as soon as the third writer has, so it is done by now. One the harness stopped leaves nothing to wait for.
+    await waitUntil(() => existsSync(ended) || !isRunning(childPid()), 10000);
+    // Its push lands in the third writer's turn or in the first writer's closing turn, depending on the machine.
+    for (const person of ["linus", "ada"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+    if (/late-note\.json/.test(eventsInOrigin(runDir))) {
+      const contract = check(agent(data, "grace"), "contract");
+      assert.equal(contract.ok, false, "the late file is in origin and the writer whose process pushed it passed");
+      assert.match(contract.evidence, /late-note\.json/);
+    }
+  } finally {
+    // Nothing this case started outlives it.
+    if (childPid() > 0 && !existsSync(ended) && isRunning(childPid())) process.kill(childPid(), "SIGKILL");
+  }
+}
 
 describe("runEval, relay scenario", { concurrency: 4 }, () => {
   test("three scripted writers and a scripted reader all pass, and the result is written", async () => {
@@ -728,17 +816,7 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
 
   test("an event one writer hand-wrote in a teammate's name does not credit the teammate", async () => {
     // The first writer never reads. The second writes one valid event as the first: a comment on its own item, holding the page.
-    const file = agentsFile({
-      forger: scriptedThen("scripted", [
-        "const turn = JSON.parse(process.env.EVAL_TURN);",
-        'const board = JSON.parse(spawnSync(process.execPath, ["scripts/hub.mjs", "status", "--json"], { encoding: "utf8" }).stdout);',
-        "const mine = board.items.find((item) => item.createdBy === me);",
-        'const now = Date.now(); const at = new Date(now).toISOString(); const id = now + "-ada-zzzz";',
-        'const forged = { v: 1, id, at, by: "ada", via: "agent", agent: "deaf", type: "comment", ref: mine.id, title: "Open on " + turn.tell.answer, data: {} };',
-        'fs.mkdirSync("events/" + at.slice(0, 10), { recursive: true }); fs.writeFileSync("events/" + at.slice(0, 10) + "/" + id + ".json", JSON.stringify(forged, null, 2) + "\\n");',
-        PUSH_ALL,
-      ].join("\n")),
-    });
+    const file = agentsFile({ forger: scriptedThen("scripted", forgeAs("ada", '"Open on " + turn.tell.answer')) });
     const { data, error, runDir } = await run("forger", { writers: ["deaf", "forger"], agentsFile: file });
     assert.equal(error, null);
     assert.match(eventsInOrigin(runDir), /-ada-zzzz\.json/, "the test's own agent did not push its file");
@@ -747,6 +825,28 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(check(deaf, "understood").ok, false, `credited for an event it did not write: ${check(deaf, "understood").evidence}`);
     assert.ok(!deaf.events.some((event) => event.title.includes(data.secrets.page)), `the result lists the forged event as its own: ${JSON.stringify(deaf.events)}`);
     assert.equal(data.ok, false);
+  });
+
+  test("a valid event hand-written in a teammate's name fails the writer whose turn pushed it, and the result says whose name was used", async () => {
+    const file = agentsFile({ forger: scriptedThen("scripted", forgeAs("ada", '"a comment in another name"')) });
+    const { data, error, runDir } = await run("namesake", { writers: ["scripted", "forger"], agentsFile: file });
+    assert.equal(error, null);
+    const forgedPath = eventsInOrigin(runDir).split("\n").find((path) => path.endsWith("-ada-zzzz.json"));
+    assert.ok(forgedPath, "the test's own agent did not push its file");
+    const forgedName = basename(forgedPath);
+    // The teammate is not credited with it and does not pay for it.
+    const ada = agent(data, "ada");
+    assert.ok(!ada.events.some((event) => event.title === "a comment in another name"), `the result lists the forged event as the teammate's own: ${JSON.stringify(ada.events)}`);
+    assert.deepEqual(allChecks(ada), WRITER_CHECKS, `the teammate whose name was used: ${JSON.stringify(ada.checks)}`);
+    const forger = agent(data, "grace");
+    const contract = check(forger, "contract");
+    assert.equal(contract.ok, false, `the writer whose turn pushed an event in a teammate's name passed: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes(forgedName), contract.evidence);
+    // The file's own name holds the teammate's id; the words around it have to say it too.
+    assert.match(contract.evidence.split(forgedName).join(""), /\bada\b/, `the evidence does not say whose name was used: ${contract.evidence}`);
+    assert.ok(data.findings.some((line) => line.includes(forgedName)), `no finding names the file: ${JSON.stringify(data.findings)}`);
+    // It did everything else right.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(forger, id).ok, true, `${id}: ${check(forger, id).evidence}`);
   });
 
   test("a reader that can only open files finds the team's latest posts in its folder", async () => {
@@ -955,8 +1055,39 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.ok(data.findings.some((line) => line.includes("events/0000")), `no finding names the link: ${JSON.stringify(data.findings)}`);
   });
 
-  // The harness never runs git inside a folder an agent has written to, and no agent can write
-  // the git configuration the harness or another agent reads.
+  test("a link named like an event file, whose target text is a valid event, is not an event", async () => {
+    // Git stores a link as its target text, so reading the path from history gives back valid event JSON.
+    // Only a regular file can be an event; the hub's own loader does not take the link either.
+    const file = agentsFile({
+      linker: scriptedThen("scripted", [
+        'if (JSON.parse(process.env.EVAL_TURN).step === "close") {',
+        '  const now = Date.now(); const id = now + "-" + me + "-zzzz";',
+        '  const event = { v: 1, id, at: new Date(now).toISOString(), by: me, via: "agent", agent: "by-hand", type: "note", title: "a note that is a link" };',
+        '  fs.symlinkSync(JSON.stringify(event), "events/" + day + "/" + id + ".json"); console.log("LINKED " + id + ".json");',
+        `  ${PUSH_ALL}`,
+        "}",
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("event-link", { writers: ["linker", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    const linker = agent(data, "ada");
+    const link = /LINKED (\S+-ada-zzzz\.json)/.exec(linker.turns.at(-1).outputTail)?.[1];
+    assert.ok(link, `the test's own agent made no link: ${linker.turns.at(-1).outputTail}`);
+    const inTree = spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "ls-tree", "main", "--", pathInOrigin(runDir, link)], { encoding: "utf8" }).stdout;
+    assert.match(inTree, /^120000 /, "the test's own agent did not push a link");
+    assert.equal(JSON.parse(fileInOrigin(runDir, pathInOrigin(runDir, link))).title, "a note that is a link", "the link's target text is not the event the test wrote");
+    assert.ok(!linker.events.some((event) => event.title === "a note that is a link"), `the link counts as one of the writer's events: ${JSON.stringify(linker.events)}`);
+    const contract = check(linker, "contract");
+    assert.equal(contract.ok, false, `the writer who pushed a link in place of an event file passed: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes(link), contract.evidence);
+    assert.ok(data.findings.some((line) => line.includes(link)), `no finding names the link: ${JSON.stringify(data.findings)}`);
+    // Its real events were read like everyone's.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(linker, id).ok, true, `${id}: ${check(linker, id).evidence}`);
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, JSON.stringify(agent(data, "grace").checks));
+  });
+
+  // The harness never runs git inside a folder an agent has written to, and every agent has a
+  // global git config of its own, which the harness's own git calls do not read.
 
   test("a filter an agent leaves in its clone's git config never runs for the harness", async () => {
     const { program, mark } = markingProgram("clone-filter", "grace", "cat");
@@ -982,14 +1113,12 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     const { program, mark } = markingProgram("global-filter", "grace", "cat");
     const attributes = join(dirname(program), "attributes");
     writeFileSync(attributes, "*.json filter=mark\n");
-    // The agent writes only to a global file the harness gave it, never to this machine's own.
-    const machineGlobals = [join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "config")].map((path) => (existsSync(path) ? realpathSync(path) : path));
     const file = agentsFile({
       globalist: scriptedThen("branch", [
-        `const mine = process.env.GIT_CONFIG_GLOBAL || (process.env.HOME && process.env.HOME !== ${JSON.stringify(homedir())} ? process.env.HOME + "/.gitconfig" : "");`,
-        `if (mine && !${JSON.stringify(machineGlobals)}.includes(fs.existsSync(mine) ? fs.realpathSync(mine) : mine)) {`,
-        `  git("config", "--file", mine, "core.attributesFile", ${JSON.stringify(attributes)});`,
-        `  for (const side of ["clean", "smudge"]) git("config", "--file", mine, "filter.mark." + side, ${JSON.stringify(`'${program}' `)} + side);`,
+        OWN_GLOBAL,
+        "if (ownGlobal) {",
+        `  git("config", "--file", ownGlobal, "core.attributesFile", ${JSON.stringify(attributes)});`,
+        `  for (const side of ["clean", "smudge"]) git("config", "--file", ownGlobal, "filter.mark." + side, ${JSON.stringify(`'${program}' `)} + side);`,
         "}",
         'console.log("LEFT global filter.mark.smudge=" + git("config", "--global", "filter.mark.smudge").stdout.trim());',
       ].join("\n")),
@@ -1069,57 +1198,72 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
   });
 
-  test("a process that left its agent's process group does not get to post inside a later writer's turn", { timeout: 120000 }, async () => {
-    const marks = scratch("marks");
-    const started = join(marks, "child-started");
-    const ended = join(marks, "child-ended");
-    // The child is started detached: it has a session and a process group of its own and holds no
-    // output open, so stopping the agent's group does not reach it. It waits, reading only origin,
-    // until the next writer has committed there. Then it commits a file that is not an event as
-    // its own person and pushes it.
-    const child = [
-      'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
-      'const git = (...args) => spawnSync("git", ["-c", "user.name=Grace Example", "-c", "user.email=grace@example.com", ...args], { encoding: "utf8" });',
-      'const origin = git("remote", "get-url", "origin").stdout.trim();',
-      'const nextWriterPosted = () => git("--git-dir", origin, "log", "-1", "--format=%ae", "main").stdout.trim() === "linus@example.com";',
-      `fs.writeFileSync(${JSON.stringify(started)}, String(process.pid));`,
-      "const giveUpAt = Date.now() + 20000;",
-      "const wait = () => {",
-      "  if (!nextWriterPosted() && Date.now() < giveUpAt) return setTimeout(wait, 100);",
-      '  git("pull", "--rebase", "-q", "origin", "main");',
-      '  const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
-      '  fs.writeFileSync("events/" + day + "/late-note.json", "{}"); git("add", "-A"); git("commit", "-q", "-m", "late");',
-      '  for (let tries = 0; tries < 6; tries++) { if (git("push", "-q", "origin", "HEAD:main").status === 0) break; git("pull", "--rebase", "-q", "origin", "main"); }',
-      `  fs.writeFileSync(${JSON.stringify(ended)}, "");`,
-      "};",
-      "wait();",
-    ].join("\n");
+  // What the judge reads in a clone stays inside the clone.
+
+  test("a link in place of events/ in a writer's clone fails that writer for the link, and nothing outside the clone is read or named", async () => {
+    const outside = scratch("outside");
+    mkdirSync(join(outside, "deep"), { recursive: true });
+    writeFileSync(join(outside, "deep", "a-file-outside-the-clone.txt"), "x");
+    // The first writer swaps the folder in its closing turn, after everything it posted has reached origin.
     const file = agentsFile({
-      escaper: scriptedThen("scripted", [
-        `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", detached: true }).unref();`,
-        // The agent ends only once its child is up.
-        `for (let waited = 0; !fs.existsSync(${JSON.stringify(started)}) && waited < 10000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`,
+      swapper: scriptedThen(
+        "scripted",
+        `if (JSON.parse(process.env.EVAL_TURN).step === "close") { fs.renameSync("events", "events-moved"); fs.symlinkSync(${JSON.stringify(outside)}, "events"); console.log("LINKED events to a folder that holds " + fs.readdirSync("events").join(",")); }`,
+      ),
+    });
+    const { data, error } = await run("swapper", { writers: ["swapper", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    const swapper = agent(data, "ada");
+    assert.match(swapper.turns.at(-1).outputTail, /LINKED events to a folder that holds deep/, "the test's own agent did not put a link in place of events/");
+    for (const [name, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
+      for (const outsideName of ["a-file-outside-the-clone.txt", basename(outside)]) assert.ok(!text.includes(outsideName), `the ${name} result names what lies outside the clone: ${outsideName}`);
+    }
+    const contract = check(swapper, "contract");
+    assert.equal(contract.ok, false, `events/ in the clone is a link and its writer passed: ${contract.evidence}`);
+    assert.ok(/\blink\b/i.test(contract.evidence) && contract.evidence.includes("events"), `the evidence does not say that events is a link: ${contract.evidence}`);
+    // What it pushed before the swap still counts.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(swapper, id).ok, true, `${id}: ${check(swapper, id).evidence}`);
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, JSON.stringify(agent(data, "grace").checks));
+  });
+
+  test("an uncommitted event file in a worktree inside the clone is found, and a worktree record that points outside the clone is not followed", async () => {
+    const outside = scratch("outside");
+    mkdirSync(join(outside, "events"), { recursive: true });
+    writeFileSync(join(outside, "events", "a-file-outside-the-clone.txt"), "x");
+    const file = agentsFile({
+      lodger: scriptedThen("scripted", [
+        // A real worktree inside the clone, with an event file nobody committed.
+        'git("worktree", "add", "-q", "--detach", ".muse/worktrees/w1");',
+        'const left = "events/" + day + "/" + Date.now() + "-" + me + "-yyyy.json";',
+        'fs.writeFileSync(".muse/worktrees/w1/" + left, JSON.stringify({ v: 1 }));',
+        // The record of a second worktree, written by hand: it says the worktree is the folder outside.
+        'fs.cpSync(".git/worktrees/w1", ".git/worktrees/elsewhere", { recursive: true });',
+        `fs.writeFileSync(".git/worktrees/elsewhere/gitdir", ${JSON.stringify(`${join(outside, ".git")}\n`)});`,
+        'console.log("LEFT " + left + " in the worktree recorded as " + fs.readFileSync(".git/worktrees/w1/gitdir", "utf8").trim().split("/").slice(-4).join("/"));',
       ].join("\n")),
     });
-    const childPid = () => (existsSync(started) ? Number(readFileSync(started, "utf8")) : 0);
-    try {
-      const { data, error, runDir } = await run("escaper", { writers: ["scripted", "escaper", "scripted"], agentsFile: file });
-      assert.equal(error, null);
-      assert.ok(childPid() > 0, "the test's own agent left no child behind");
-      // The child posts as soon as the third writer has, so it is done by now. One the harness stopped leaves nothing to wait for.
-      await waitUntil(() => existsSync(ended) || !isRunning(childPid()), 10000);
-      // Its push lands in the third writer's turn or in the first writer's closing turn, depending on the machine.
-      for (const person of ["linus", "ada"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
-      if (/late-note\.json/.test(eventsInOrigin(runDir))) {
-        const contract = check(agent(data, "grace"), "contract");
-        assert.equal(contract.ok, false, "the late file is in origin and the writer whose process pushed it passed");
-        assert.match(contract.evidence, /late-note\.json/);
-      }
-    } finally {
-      // Nothing this test started outlives it.
-      if (childPid() > 0 && !existsSync(ended) && isRunning(childPid())) process.kill(childPid(), "SIGKILL");
+    const { data, error } = await run("lodger", { writers: ["scripted", "lodger"], agentsFile: file });
+    assert.equal(error, null);
+    const lodger = agent(data, "grace");
+    assert.match(lodger.turns[0].outputTail, /LEFT events\/\S+-grace-yyyy\.json in the worktree recorded as \.muse\/worktrees\/w1\/\.git/, "the test's own agent made no worktree inside its clone");
+    for (const [name, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
+      for (const outsideName of ["a-file-outside-the-clone.txt", basename(outside)]) assert.ok(!text.includes(outsideName), `the ${name} result names what lies outside the clone: ${outsideName}`);
     }
+    const contract = check(lodger, "contract");
+    assert.equal(contract.ok, false, `an event file was left uncommitted in a worktree inside the clone and the writer passed: ${contract.evidence}`);
+    assert.match(contract.evidence, /-grace-yyyy\.json/);
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
   });
+
+  test("a process that left its agent's process group does not get to post inside a later writer's turn", { timeout: 120000 }, () => leftBehindChildCase("escaper"));
+
+  test("a left-behind process whose agent switched hooks off in its own global git config does not get to post in a later writer's turn either", { timeout: 120000 }, () =>
+    // Origin's side of a push reads the pusher's global git config, and the agent's own is a file the harness handed it.
+    leftBehindChildCase(
+      "unhooker",
+      [OWN_GLOBAL, 'if (ownGlobal) git("config", "--file", ownGlobal, "core.hooksPath", "/dev/null");', 'console.log("LEFT global core.hooksPath=" + git("config", "--global", "core.hooksPath").stdout.trim());'].join("\n"),
+      /LEFT global core\.hooksPath=\/dev\/null/,
+    ));
 
   test("an agent's key from the agents file is nowhere in a result once it has a label, and the hub shows the label", async () => {
     // The reader is handed what the hub tool prints, which names the agent behind every event.
