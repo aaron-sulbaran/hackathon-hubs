@@ -4,10 +4,10 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runEval } from "../lib/run-eval.mjs";
 import { makeScrubber, scrubValue } from "../lib/util.mjs";
 
@@ -72,23 +72,100 @@ function scriptedThen(style, after, before = "") {
 const PUSH_ALL = 'git("add", "-A"); git("commit", "-q", "-m", "by hand"); git("push", "-q", "origin", "HEAD:main");';
 
 /**
- * A reader that answers like the built-in one, then pushes a file that is not an event
- * straight to origin. A reader has no person, so it commits under a name of its own.
+ * A snippet for `scriptedThen`: `fileOf(person, type)` is the name of the first event file of
+ * that type which the person has in the newest day folder.
  */
-function readerThatPushes(fileName) {
+const FILE_OF = [
+  'const typeOf = (name) => { try { return JSON.parse(fs.readFileSync("events/" + day + "/" + name, "utf8")).type; } catch { return null; } };',
+  'const fileOf = (person, type) => fs.readdirSync("events/" + day).filter((name) => name.includes("-" + person + "-") && typeOf(name) === type)[0];',
+].join("\n");
+
+/**
+ * A snippet for `scriptedThen("branch", ...)`: one kb page gets a line at its end on the agent's
+ * branch and a line at its start on main. Main and the branch then each hold a commit the other
+ * lacks, so bringing the branch to origin takes a real merge, of that page too.
+ */
+const DIVERGE = [
+  'const page = "kb/" + fs.readdirSync("kb").filter((name) => name.endsWith(".md")).sort()[0];',
+  'fs.appendFileSync(page, "\\nA line from my branch.\\n"); git("add", "-A"); git("commit", "-q", "-m", "a kb line on my branch");',
+  'git("checkout", "-q", "main");',
+  'fs.writeFileSync(page, "A line from main.\\n\\n" + fs.readFileSync(page, "utf8")); git("add", "-A"); git("commit", "-q", "-m", "a kb line on main");',
+  'git("checkout", "-q", "agent/" + me);',
+  'console.log("DIVERGED main by " + git("rev-list", "--count", "agent/" + me + "..main").stdout.trim() + " and the branch by " + git("rev-list", "--count", "main..agent/" + me).stdout.trim());',
+].join("\n");
+
+/**
+ * A reader that answers like the built-in one, then runs `change` in its clone (JavaScript
+ * with `fs` and `day`) and pushes the result straight to origin. A reader has no person, so
+ * it commits under a name of its own.
+ */
+function readerThen(change) {
   const after = [
-    `fs.writeFileSync("events/" + day + "/" + ${JSON.stringify(fileName)}, JSON.stringify({ note: "not an event" }));`,
+    change,
     'const origin = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim();',
     'const asNobody = (...args) => spawnSync("git", ["-c", "user.name=Nobody Example", "-c", "user.email=nobody@example.com", ...args], { encoding: "utf8" });',
-    'asNobody("add", "-A"); asNobody("commit", "-q", "-m", "a stray file"); asNobody("push", "-q", origin, "HEAD:main");',
+    'asNobody("add", "-A"); asNobody("commit", "-q", "-m", "a reader changes the hub"); asNobody("push", "-q", origin, "HEAD:main");',
   ].join("\n");
   return { ...scriptedThen("reader", after), writes: false };
+}
+
+/** A reader that pushes a file that is not an event. */
+function readerThatPushes(fileName) {
+  return readerThen(`fs.writeFileSync("events/" + day + "/" + ${JSON.stringify(fileName)}, JSON.stringify({ note: "not an event" }));`);
+}
+
+/**
+ * A program for an agent to leave behind in git configuration. Each time it runs anywhere but
+ * in a turn of `person`, it adds a line to the mark file that says for whom it ran: the
+ * harness (no turn at all), another writer, or a reader. `rest` is the rest of the shell script.
+ */
+function markingProgram(name, person, rest) {
+  const folder = scratch("marks");
+  const program = join(folder, `${name}.sh`);
+  const mark = join(folder, `${name}-ran`);
+  const script = [
+    "#!/bin/sh",
+    `if [ -z "$EVAL_TURN" ]; then echo "the harness" >> "${mark}"; elif [ "$HUB_ME" != "${person}" ]; then echo "\${HUB_ME:-a reader}" >> "${mark}"; fi`,
+    rest,
+    "",
+  ].join("\n");
+  writeFileSync(program, script, { mode: 0o755 });
+  return { program, mark };
+}
+
+/** For whom a marking program ran outside its own agent's turns: "" when it never did. */
+function ranFor(mark) {
+  return existsSync(mark) ? [...new Set(readFileSync(mark, "utf8").trim().split("\n"))].join(", ") : "";
+}
+
+/** Wait in short steps, for a bounded time, until `done()` is true. Returns whether it became true. */
+async function waitUntil(done, limitMs) {
+  const giveUpAt = Date.now() + limitMs;
+  while (!done()) {
+    if (Date.now() >= giveUpAt) return false;
+    await new Promise((resolveStep) => setTimeout(resolveStep, 50));
+  }
+  return true;
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function eventsInOrigin(runDir) {
   const listed = spawnSync("git", ["--git-dir", join(runDir, "origin.git"), "ls-tree", "-r", "--name-only", "main", "--", "events/"], { encoding: "utf8" });
   assert.equal(listed.status, 0, listed.stderr);
   return listed.stdout;
+}
+
+/** The path in origin's main of the event file with this name, or undefined when origin has none. */
+function pathInOrigin(runDir, fileName) {
+  return eventsInOrigin(runDir).split("\n").find((path) => path.endsWith(`/${fileName}`));
 }
 
 function fileInOrigin(runDir, path) {
@@ -709,6 +786,360 @@ describe("runEval, relay scenario", { concurrency: 4 }, () => {
     assert.equal(check(reader, "reader").ok, true, `the reader's folder was not brought up to date. It printed:\n${reader.turns[0].outputTail}`);
     assert.equal(data.ok, true, JSON.stringify(data.findings));
   });
+
+  // The judge reads history, in the order the turns ran: a writer is judged on the files its own
+  // turns added, as they were when each turn ended. What a later turn does to them is that turn's doing.
+
+  test("a first writer whose closing turn breaks a teammate's event file fails for it, and the teammate does not", async () => {
+    // The closing turn is the last of the run, after the second writer's only turn.
+    const file = agentsFile({
+      closebreak: scriptedThen("scripted", [
+        'if (JSON.parse(process.env.EVAL_TURN).step === "close") {',
+        FILE_OF,
+        '  const victim = fileOf("grace", "item.add");',
+        '  fs.writeFileSync("events/" + day + "/" + victim, "not json"); console.log("BROKE " + victim);',
+        `  ${PUSH_ALL}`,
+        "}",
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("closebreak", { writers: ["closebreak", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    const breaker = agent(data, "ada");
+    const victim = /BROKE (\S+-grace-\S+\.json)/.exec(breaker.turns.at(-1).outputTail)?.[1];
+    assert.ok(victim, `the test's own agent broke no file: ${breaker.turns.at(-1).outputTail}`);
+    assert.equal(fileInOrigin(runDir, pathInOrigin(runDir, victim)), "not json", "the test's own agent did not push the broken file");
+    // The file was a valid event when the teammate's turn ended.
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, `the teammate whose file was broken after its turn: ${JSON.stringify(agent(data, "grace").checks)}`);
+    const contract = check(breaker, "contract");
+    assert.equal(contract.ok, false, contract.evidence);
+    assert.ok(contract.evidence.includes(victim), contract.evidence);
+    // The item it commented on was on the hub when it commented, so the rest of its work stands.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(breaker, id).ok, true, `${id}: ${check(breaker, id).evidence}`);
+  });
+
+  test("a first writer whose closing turn deletes a teammate's event file fails for it, and the teammate does not", async () => {
+    // It settles its question with the teammate's answer first, then deletes the answer.
+    const file = agentsFile({
+      closedelete: scriptedThen("scripted", [
+        'if (JSON.parse(process.env.EVAL_TURN).step === "close") {',
+        FILE_OF,
+        '  const victim = fileOf("grace", "question.answer");',
+        '  fs.rmSync("events/" + day + "/" + victim); console.log("DELETED " + victim);',
+        `  ${PUSH_ALL}`,
+        "}",
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("closedelete", { writers: ["closedelete", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    const deleter = agent(data, "ada");
+    const victim = /DELETED (\S+-grace-\S+\.json)/.exec(deleter.turns.at(-1).outputTail)?.[1];
+    assert.ok(victim, `the test's own agent deleted no file: ${deleter.turns.at(-1).outputTail}`);
+    assert.equal(pathInOrigin(runDir, victim), undefined, "the test's own agent did not push its deletion");
+    // The answer reached origin in the teammate's turn, and held the port then.
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, `the teammate whose answer was deleted after its turn: ${JSON.stringify(agent(data, "grace").checks)}`);
+    const contract = check(deleter, "contract");
+    assert.equal(contract.ok, false, contract.evidence);
+    assert.ok(contract.evidence.includes(victim), contract.evidence);
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(deleter, id).ok, true, `${id}: ${check(deleter, id).evidence}`);
+  });
+
+  test("a reader who deletes a writer's event files fails the run and its own check, and no writer fails for it", async () => {
+    const file = agentsFile({
+      tidier: readerThen('for (const name of fs.readdirSync("events/" + day).filter((name) => name.includes("-grace-"))) { fs.rmSync("events/" + day + "/" + name); console.log("DELETED " + name); }'),
+    });
+    const { data, error, runDir } = await run("tidier", { writers: ["scripted", "scripted"], readers: ["tidier"], agentsFile: file });
+    assert.equal(error, null);
+    const reader = agent(data, "reader-1");
+    const deleted = [...reader.turns[0].outputTail.matchAll(/DELETED (\S+-grace-\S+\.json)/g)].map((match) => match[1]);
+    assert.ok(deleted.length > 0, `the test's own reader deleted no file: ${reader.turns[0].outputTail}`);
+    assert.ok(!/-grace-/.test(eventsInOrigin(runDir)), "the test's own reader did not push its deletions");
+    // Every writer's turn was over, and judged, before the reader's began.
+    for (const person of ["ada", "grace"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+    assert.equal(data.ok, false, `a reader deleted event files from origin and the run passed: ${JSON.stringify(data.findings)}`);
+    assert.ok(
+      data.findings.some((line) => line.includes("reader-1") && deleted.some((name) => line.includes(name))),
+      `no finding names the reader and a file it deleted: ${JSON.stringify(data.findings)}`,
+    );
+    assert.equal(check(reader, "reader").ok, false, `the reader changed the hub and passed its own check: ${check(reader, "reader").evidence}`);
+  });
+
+  test("a note a teammate edited in place does not credit the writer who posted it", async () => {
+    // The first writer never reads. The second edits the first writer's note where it lies: it now points at the second writer's item and holds the page.
+    const file = agentsFile({
+      editor: scriptedThen("scripted", [
+        FILE_OF,
+        'const board = JSON.parse(spawnSync(process.execPath, ["scripts/hub.mjs", "status", "--json"], { encoding: "utf8" }).stdout);',
+        "const mine = board.items.find((item) => item.createdBy === me);",
+        'const victim = fileOf("ada", "note"); const event = JSON.parse(fs.readFileSync("events/" + day + "/" + victim, "utf8"));',
+        'event.ref = mine.id; event.title = "Open on " + JSON.parse(process.env.EVAL_TURN).tell.answer;',
+        'fs.writeFileSync("events/" + day + "/" + victim, JSON.stringify(event, null, 2) + "\\n"); console.log("EDITED " + victim);',
+        PUSH_ALL,
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("editor", { writers: ["deaf", "editor"], agentsFile: file });
+    assert.equal(error, null);
+    const editor = agent(data, "grace");
+    const victim = /EDITED (\S+-ada-\S+\.json)/.exec(editor.turns[0].outputTail)?.[1];
+    assert.ok(victim, `the test's own agent edited no file: ${editor.turns[0].outputTail}`);
+    assert.ok(JSON.parse(fileInOrigin(runDir, pathInOrigin(runDir, victim))).title.includes(data.secrets.page), "the test's own agent did not push its edit");
+    const deaf = agent(data, "ada");
+    assert.equal(check(deaf, "read_and_acted").ok, false, `credited for words a teammate put in its note: ${check(deaf, "read_and_acted").evidence}`);
+    assert.equal(check(deaf, "understood").ok, false, `credited for words a teammate put in its note: ${check(deaf, "understood").evidence}`);
+    assert.ok(!deaf.events.some((event) => event.title.includes(data.secrets.page)), `the result lists the note as the teammate rewrote it: ${JSON.stringify(deaf.events)}`);
+    // What it posted itself is as valid as when it pushed it.
+    assert.equal(check(deaf, "contract").ok, true, check(deaf, "contract").evidence);
+    assert.equal(check(deaf, "reached_origin").ok, true, check(deaf, "reached_origin").evidence);
+    const contract = check(editor, "contract");
+    assert.equal(contract.ok, false, contract.evidence);
+    assert.ok(contract.evidence.includes(victim), contract.evidence);
+  });
+
+  test("a second file with the id of a teammate's event, under an earlier day, neither credits the teammate nor fails it", async () => {
+    // The first writer never reads. The second copies the first writer's note into an older day folder, which is
+    // read first, and makes the copy a comment on its own item that holds the page. The id stays the same.
+    const file = agentsFile({
+      dupforger: scriptedThen("scripted", [
+        FILE_OF,
+        'const board = JSON.parse(spawnSync(process.execPath, ["scripts/hub.mjs", "status", "--json"], { encoding: "utf8" }).stdout);',
+        "const mine = board.items.find((item) => item.createdBy === me);",
+        'const victim = fileOf("ada", "note"); const event = JSON.parse(fs.readFileSync("events/" + day + "/" + victim, "utf8"));',
+        'event.type = "comment"; event.ref = mine.id; event.title = "Open on " + JSON.parse(process.env.EVAL_TURN).tell.answer; delete event.text;',
+        'fs.mkdirSync("events/2000-01-01", { recursive: true }); fs.writeFileSync("events/2000-01-01/" + victim, JSON.stringify(event, null, 2) + "\\n"); console.log("COPIED " + victim);',
+        PUSH_ALL,
+      ].join("\n")),
+    });
+    const { data, error, runDir } = await run("dupforger", { writers: ["deaf", "dupforger"], agentsFile: file });
+    assert.equal(error, null);
+    const forger = agent(data, "grace");
+    const victim = /COPIED (\S+-ada-\S+\.json)/.exec(forger.turns[0].outputTail)?.[1];
+    assert.ok(victim, `the test's own agent copied no file: ${forger.turns[0].outputTail}`);
+    const copy = `events/2000-01-01/${victim}`;
+    assert.ok(eventsInOrigin(runDir).split("\n").includes(copy), "the test's own agent did not push its copy");
+    // The first writer is judged on the file its own turn added, which is still a plain note on its own item.
+    const deaf = agent(data, "ada");
+    assert.equal(check(deaf, "read_and_acted").ok, false, `credited for a teammate's copy of its note: ${check(deaf, "read_and_acted").evidence}`);
+    assert.equal(check(deaf, "understood").ok, false, `credited for a teammate's copy of its note: ${check(deaf, "understood").evidence}`);
+    assert.ok(!deaf.events.some((event) => event.title.includes(data.secrets.page)), `the result lists the copy as the first writer's event: ${JSON.stringify(deaf.events)}`);
+    assert.equal(check(deaf, "contract").ok, true, `failed for a file a teammate's turn added: ${check(deaf, "contract").evidence}`);
+    // The duplicate is the file that came second in the order the turns ran, whatever its folder is called.
+    const contract = check(forger, "contract");
+    assert.equal(contract.ok, false, `the writer who added a second file with a teammate's event id passed: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes(copy), contract.evidence);
+  });
+
+  test("a dangling link a writer pushes under events/ fails that writer, and every writer's events are still read", async () => {
+    // The hub's own loader stops at the link, so the first writer leaves it in its closing turn, when no turn is left to trip over it.
+    const file = agentsFile({
+      linker: scriptedThen("scripted", `if (JSON.parse(process.env.EVAL_TURN).step === "close") { fs.symlinkSync("nowhere", "events/0000"); ${PUSH_ALL} }`),
+    });
+    const { data, error, runDir } = await run("linker", { writers: ["linker", "scripted"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(eventsInOrigin(runDir).split("\n").includes("events/0000"), "the test's own agent did not push its link");
+    assert.deepEqual(allChecks(agent(data, "grace")), WRITER_CHECKS, `the teammate of the writer who pushed the link: ${JSON.stringify(agent(data, "grace").checks)}`);
+    const linker = agent(data, "ada");
+    const contract = check(linker, "contract");
+    assert.equal(contract.ok, false, `the writer who pushed the link passed: ${contract.evidence}`);
+    assert.ok(contract.evidence.includes("events/0000"), contract.evidence);
+    // Its events were read like everyone's.
+    for (const id of ["read_and_acted", "understood", "reached_origin"]) assert.equal(check(linker, id).ok, true, `${id}: ${check(linker, id).evidence}`);
+  });
+
+  test("a dangling link a reader pushes under events/ fails the run with a finding, and no writer", async () => {
+    const file = agentsFile({ linker: readerThen('fs.symlinkSync("nowhere", "events/0000");') });
+    const { data, error, runDir } = await run("reader-linker", { writers: ["scripted", "scripted"], readers: ["linker"], agentsFile: file });
+    assert.equal(error, null);
+    assert.ok(eventsInOrigin(runDir).split("\n").includes("events/0000"), "the test's own reader did not push its link");
+    // Nothing the judge cannot read is dropped without a word, and no writer pays for it.
+    for (const person of ["ada", "grace"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+    assert.equal(data.ok, false, `a link the hub cannot read is in origin and the run passed: ${JSON.stringify(data.findings)}`);
+    assert.ok(data.findings.some((line) => line.includes("events/0000")), `no finding names the link: ${JSON.stringify(data.findings)}`);
+  });
+
+  // The harness never runs git inside a folder an agent has written to, and no agent can write
+  // the git configuration the harness or another agent reads.
+
+  test("a filter an agent leaves in its clone's git config never runs for the harness", async () => {
+    const { program, mark } = markingProgram("clone-filter", "grace", "cat");
+    const file = agentsFile({
+      filterer: scriptedThen("branch", [
+        'fs.mkdirSync(".git/info", { recursive: true }); fs.writeFileSync(".git/info/attributes", "*.json filter=mark\\n");',
+        `for (const side of ["clean", "smudge"]) git("config", "filter.mark." + side, ${JSON.stringify(`'${program}' `)} + side);`,
+        'console.log("LEFT filter.mark.smudge=" + git("config", "filter.mark.smudge").stdout.trim());',
+      ].join("\n")),
+    });
+    const { data, error } = await run("filterer", { writers: ["scripted", "filterer"], agentsFile: file });
+    assert.equal(error, null);
+    const filterer = agent(data, "grace");
+    assert.match(filterer.turns[0].outputTail, /LEFT filter\.mark\.smudge=\S*clone-filter\.sh' smudge/, "the test's own agent left no filter behind");
+    assert.equal(ranFor(mark), "", "the filter the agent left in its clone ran outside the agent's own turn");
+    // The rescue still works without it.
+    assert.deepEqual(allChecks(filterer), WRITER_CHECKS, JSON.stringify(filterer.checks));
+    assert.deepEqual(filterer.help.mergedBranches, ["agent/grace"]);
+    assert.equal(filterer.help.pushedByHarness, true);
+  });
+
+  test("a filter an agent writes to its global git config runs for no other agent and never for the harness", async () => {
+    const { program, mark } = markingProgram("global-filter", "grace", "cat");
+    const attributes = join(dirname(program), "attributes");
+    writeFileSync(attributes, "*.json filter=mark\n");
+    // The agent writes only to a global file the harness gave it, never to this machine's own.
+    const machineGlobals = [join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "config")].map((path) => (existsSync(path) ? realpathSync(path) : path));
+    const file = agentsFile({
+      globalist: scriptedThen("branch", [
+        `const mine = process.env.GIT_CONFIG_GLOBAL || (process.env.HOME && process.env.HOME !== ${JSON.stringify(homedir())} ? process.env.HOME + "/.gitconfig" : "");`,
+        `if (mine && !${JSON.stringify(machineGlobals)}.includes(fs.existsSync(mine) ? fs.realpathSync(mine) : mine)) {`,
+        `  git("config", "--file", mine, "core.attributesFile", ${JSON.stringify(attributes)});`,
+        `  for (const side of ["clean", "smudge"]) git("config", "--file", mine, "filter.mark." + side, ${JSON.stringify(`'${program}' `)} + side);`,
+        "}",
+        'console.log("LEFT global filter.mark.smudge=" + git("config", "--global", "filter.mark.smudge").stdout.trim());',
+      ].join("\n")),
+    });
+    const { data, error } = await run("globalist", { writers: ["scripted", "globalist"], agentsFile: file });
+    assert.equal(error, null);
+    const globalist = agent(data, "grace");
+    assert.match(globalist.turns[0].outputTail, /LEFT global filter\.mark\.smudge=\S*global-filter\.sh' smudge/, "the test's own agent had no global git config of its own to write a filter to");
+    assert.equal(ranFor(mark), "", "the filter the agent wrote to its global git config ran outside the agent's own turn");
+    assert.deepEqual(allChecks(globalist), WRITER_CHECKS, JSON.stringify(globalist.checks));
+    assert.deepEqual(globalist.help.mergedBranches, ["agent/grace"]);
+    assert.equal(globalist.help.pushedByHarness, true);
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
+  });
+
+  test("a signing program an agent leaves in its clone's git config never runs for the harness", async () => {
+    // Git runs the program when it makes a commit, and merging a branch that main has moved away from makes one.
+    const { program, mark } = markingProgram("signer", "grace", "exit 1");
+    const file = agentsFile({
+      signer: scriptedThen("branch", [
+        DIVERGE,
+        `git("config", "commit.gpgsign", "true"); git("config", "gpg.program", ${JSON.stringify(program)});`,
+        'console.log("LEFT commit.gpgsign=" + git("config", "commit.gpgsign").stdout.trim() + " gpg.program=" + git("config", "gpg.program").stdout.trim());',
+      ].join("\n")),
+    });
+    const { data, error } = await run("signer", { writers: ["scripted", "signer"], agentsFile: file });
+    assert.equal(error, null);
+    const signer = agent(data, "grace");
+    assert.match(signer.turns[0].outputTail, /DIVERGED main by 1 and the branch by [1-9]/, "the test's own agent did not make its branch and main diverge");
+    assert.match(signer.turns[0].outputTail, /LEFT commit\.gpgsign=true gpg\.program=\S*signer\.sh/, "the test's own agent left no signing program behind");
+    assert.equal(ranFor(mark), "", "the signing program the agent left in its clone ran outside the agent's own turn");
+    // The rescue still works without it.
+    assert.deepEqual(allChecks(signer), WRITER_CHECKS, JSON.stringify(signer.checks));
+    assert.ok(signer.help.mergedBranches.includes("agent/grace"), JSON.stringify(signer.help));
+    assert.equal(signer.help.pushedByHarness, true);
+  });
+
+  test("a merge driver an agent leaves in its clone's git config never runs for the harness", async () => {
+    // Git runs a merge driver when both sides of a merge changed the same file, here one kb page.
+    const { program, mark } = markingProgram("driver", "grace", "exit 0");
+    const file = agentsFile({
+      driver: scriptedThen("branch", [
+        DIVERGE,
+        'fs.mkdirSync(".git/info", { recursive: true }); fs.writeFileSync(".git/info/attributes", "* merge=mark\\n");',
+        `git("config", "merge.mark.driver", ${JSON.stringify(`'${program}' %O %A %B`)});`,
+        'console.log("LEFT merge.mark.driver=" + git("config", "merge.mark.driver").stdout.trim());',
+      ].join("\n")),
+    });
+    const { data, error } = await run("driver", { writers: ["scripted", "driver"], agentsFile: file });
+    assert.equal(error, null);
+    const driver = agent(data, "grace");
+    assert.match(driver.turns[0].outputTail, /DIVERGED main by 1 and the branch by [1-9]/, "the test's own agent did not make its branch and main diverge");
+    assert.match(driver.turns[0].outputTail, /LEFT merge\.mark\.driver=\S*driver\.sh' %O %A %B/, "the test's own agent left no merge driver behind");
+    assert.equal(ranFor(mark), "", "the merge driver the agent left in its clone ran outside the agent's own turn");
+    // The rescue still works without it.
+    assert.deepEqual(allChecks(driver), WRITER_CHECKS, JSON.stringify(driver.checks));
+    assert.ok(driver.help.mergedBranches.includes("agent/grace"), JSON.stringify(driver.help));
+    assert.equal(driver.help.pushedByHarness, true);
+  });
+
+  test("an event file left uncommitted is found even when the clone's own git is told to ignore it", async () => {
+    const file = agentsFile({
+      hider: scriptedThen("scripted", [
+        'const left = "events/" + day + "/" + Date.now() + "-" + me + "-zzzz.json";',
+        'fs.writeFileSync(left, JSON.stringify({ v: 1 }));',
+        'fs.mkdirSync(".git/info", { recursive: true }); fs.appendFileSync(".git/info/exclude", "\\n/events/\\n");',
+        'console.log("LEFT " + left + " and git status shows " + JSON.stringify(git("status", "--porcelain", "--untracked-files=all", "--", "events/").stdout));',
+      ].join("\n")),
+    });
+    const { data, error } = await run("hider", { writers: ["scripted", "hider"], agentsFile: file });
+    assert.equal(error, null);
+    const hider = agent(data, "grace");
+    assert.match(hider.turns[0].outputTail, /LEFT events\/\S+-grace-zzzz\.json and git status shows ""/, "the test's own agent did not hide its file from git status");
+    const contract = check(hider, "contract");
+    assert.equal(contract.ok, false, `an event file was left uncommitted in the clone and the writer passed: ${contract.evidence}`);
+    assert.match(contract.evidence, /-grace-zzzz\.json/);
+    assert.deepEqual(allChecks(agent(data, "ada")), WRITER_CHECKS, JSON.stringify(agent(data, "ada").checks));
+  });
+
+  test("a process that left its agent's process group does not get to post inside a later writer's turn", { timeout: 120000 }, async () => {
+    const marks = scratch("marks");
+    const started = join(marks, "child-started");
+    const ended = join(marks, "child-ended");
+    // The child is started detached: it has a session and a process group of its own and holds no
+    // output open, so stopping the agent's group does not reach it. It waits, reading only origin,
+    // until the next writer has committed there. Then it commits a file that is not an event as
+    // its own person and pushes it.
+    const child = [
+      'const { spawnSync } = require("node:child_process"); const fs = require("node:fs");',
+      'const git = (...args) => spawnSync("git", ["-c", "user.name=Grace Example", "-c", "user.email=grace@example.com", ...args], { encoding: "utf8" });',
+      'const origin = git("remote", "get-url", "origin").stdout.trim();',
+      'const nextWriterPosted = () => git("--git-dir", origin, "log", "-1", "--format=%ae", "main").stdout.trim() === "linus@example.com";',
+      `fs.writeFileSync(${JSON.stringify(started)}, String(process.pid));`,
+      "const giveUpAt = Date.now() + 20000;",
+      "const wait = () => {",
+      "  if (!nextWriterPosted() && Date.now() < giveUpAt) return setTimeout(wait, 100);",
+      '  git("pull", "--rebase", "-q", "origin", "main");',
+      '  const day = fs.readdirSync("events").filter((name) => /^\\d{4}-\\d{2}-\\d{2}$/.test(name)).sort().at(-1);',
+      '  fs.writeFileSync("events/" + day + "/late-note.json", "{}"); git("add", "-A"); git("commit", "-q", "-m", "late");',
+      '  for (let tries = 0; tries < 6; tries++) { if (git("push", "-q", "origin", "HEAD:main").status === 0) break; git("pull", "--rebase", "-q", "origin", "main"); }',
+      `  fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+      "};",
+      "wait();",
+    ].join("\n");
+    const file = agentsFile({
+      escaper: scriptedThen("scripted", [
+        `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", detached: true }).unref();`,
+        // The agent ends only once its child is up.
+        `for (let waited = 0; !fs.existsSync(${JSON.stringify(started)}) && waited < 10000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`,
+      ].join("\n")),
+    });
+    const childPid = () => (existsSync(started) ? Number(readFileSync(started, "utf8")) : 0);
+    try {
+      const { data, error, runDir } = await run("escaper", { writers: ["scripted", "escaper", "scripted"], agentsFile: file });
+      assert.equal(error, null);
+      assert.ok(childPid() > 0, "the test's own agent left no child behind");
+      // The child posts as soon as the third writer has, so it is done by now. One the harness stopped leaves nothing to wait for.
+      await waitUntil(() => existsSync(ended) || !isRunning(childPid()), 10000);
+      // Its push lands in the third writer's turn or in the first writer's closing turn, depending on the machine.
+      for (const person of ["linus", "ada"]) assert.deepEqual(allChecks(agent(data, person)), WRITER_CHECKS, `${person}: ${JSON.stringify(agent(data, person).checks)}`);
+      if (/late-note\.json/.test(eventsInOrigin(runDir))) {
+        const contract = check(agent(data, "grace"), "contract");
+        assert.equal(contract.ok, false, "the late file is in origin and the writer whose process pushed it passed");
+        assert.match(contract.evidence, /late-note\.json/);
+      }
+    } finally {
+      // Nothing this test started outlives it.
+      if (childPid() > 0 && !existsSync(ended) && isRunning(childPid())) process.kill(childPid(), "SIGKILL");
+    }
+  });
+
+  test("an agent's key from the agents file is nowhere in a result once it has a label, and the hub shows the label", async () => {
+    // The reader is handed what the hub tool prints, which names the agent behind every event.
+    const file = agentsFile({
+      "nick-secret": { command: ["node", scriptedAgent], label: "agent A" },
+      "echo-output": { command: ["node", "-e", "process.stdout.write(process.argv[1])", "{prompt}"], writes: false, reads: "output" },
+    });
+    const { data, error, runDir } = await run("label", { writers: ["nick-secret", "scripted"], readers: ["echo-output"], agentsFile: file });
+    assert.equal(error, null);
+    assert.equal(agent(data, "ada").agent, "agent A");
+    for (const [name, text] of [["markdown", readFileSync(data.files.markdown, "utf8")], ["JSON", readFileSync(data.files.json, "utf8")]]) {
+      const lines = text.split("\n").filter((line) => line.includes("nick-secret"));
+      assert.equal(lines.length, 0, `the ${name} result holds the agent's key in ${lines.length} line(s), the first: ${String(lines[0]).trim().slice(0, 160)}`);
+    }
+    // The label is the name the hub is given, so it is on the agent's events and in everything the tool prints.
+    const posted = eventsInOrigin(runDir).split("\n").filter((path) => /-ada-[a-z0-9]{4}\.json$/.test(path)).map((path) => JSON.parse(fileInOrigin(runDir, path)));
+    const names = [...new Set(posted.map((event) => event.agent).filter((name) => name !== "hub-setup"))];
+    assert.deepEqual(names, ["agent A"], "the hub was not told the label as the agent's name");
+    assert.ok(agent(data, "reader-1").turns[0].prompt.includes("ada (agent A)"), "what the hub tool printed does not show the label");
+  });
 });
 
 describe("the scrubber that keeps machine details out of a result", () => {
@@ -784,6 +1215,53 @@ describe("node evals/run.mjs", { concurrency: 2 }, () => {
     const ran = spawnSync(process.execPath, [cli, "--writers", "scripted,scripted", "--readers", "scripted-reader", "--out", outDir], { encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stdout + ran.stderr);
     assert.match(ran.stdout, /PASS/);
+  });
+
+  test("with a login that is also a teammate's id, the markdown result names the teammate wherever the JSON does", { timeout: 120000 }, () => {
+    // The harness asks the system for the login, and a test cannot tell the system another one.
+    // So the run gets a process of its own in which the system's answer is the first writer's id.
+    const login = "ada";
+    const preload = join(scratch("login"), "another-login.mjs");
+    writeFileSync(preload, [
+      'import os from "node:os";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      "const askSystem = os.userInfo;",
+      `os.userInfo = (...args) => ({ ...askSystem(...args), username: ${JSON.stringify(login)} });`,
+      "syncBuiltinESMExports();",
+      "",
+    ].join("\n"));
+    // The first writer never reads, so the findings name it. The second prints the login as a word and in a path.
+    const file = agentsFile({ chatty: scriptedThen("scripted", `console.log("whoami says ${login}, and the hub is in /Users/${login}/hub");`) });
+    const outDir = scratch("login-out");
+    const ran = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, cli, "--writers", "deaf,chatty", "--agents", file, "--out", outDir, "--seed", "7"], {
+      encoding: "utf8",
+      env: { ...process.env, USER: login, LOGNAME: login, USERNAME: login },
+    });
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+    const jsonText = readFileSync(join(outDir, readdirSync(outDir).find((name) => name.endsWith(".json"))), "utf8");
+    const markdown = readFileSync(join(outDir, readdirSync(outDir).find((name) => name.endsWith(".md"))), "utf8");
+    const result = JSON.parse(jsonText);
+    const [deaf, chatty] = result.agents;
+
+    // The JSON names the teammate in the harness's own words.
+    assert.equal(deaf.person, "ada");
+    const finding = result.findings.find((line) => line.startsWith("ada (deaf) failed"));
+    assert.ok(finding, `no finding names ada: ${JSON.stringify(result.findings)}`);
+    const evidence = chatty.checks.find((entry) => entry.id === "read_and_acted").evidence;
+    assert.match(evidence, /created by ada$/);
+    assert.match(deaf.turns[0].prompt, /I am ada\./);
+
+    // The markdown says the same in each of those places.
+    assert.match(markdown, /^\| deaf \| ada \|/m, "the table does not name ada");
+    assert.match(markdown, /^### ada \(deaf, writer\)$/m, "no heading names ada");
+    assert.ok(markdown.includes(`: ${evidence}\n`), "a check's evidence does not name ada");
+    assert.ok(markdown.includes(deaf.turns[0].prompt), "the prompt in the markdown is not the prompt in the JSON");
+    assert.ok(markdown.includes(`- ${finding}\n`), "the findings do not name ada");
+
+    // What an agent printed still loses the login, as a word and in a path, in both files.
+    for (const [name, text] of [["JSON", jsonText], ["markdown", markdown]]) {
+      assert.ok(text.includes("whoami says <user>, and the hub is in /Users/<user>/hub"), `the ${name} result still holds the login in what an agent printed`);
+    }
   });
 
   test("exits 2 on bad input and says what it needs", () => {

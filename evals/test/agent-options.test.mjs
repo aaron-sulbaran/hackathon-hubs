@@ -1,9 +1,9 @@
 // Tests for the agents-file options outputFilter and label. They sit beside the
 // scrubber tests' precedent: one small unit test, one run that proves the
 // result shows the label and never stores a filtered wrapper line.
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +13,25 @@ import { applyOutputFilter, loadAgents } from "../lib/agents.mjs";
 const evalsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scriptedAgent = join(evalsDir, "agents", "scripted.mjs");
 
+const scratchFolders = [];
 function scratch(name) {
-  return realpathSync(mkdtempSync(join(tmpdir(), `hub-eval-test-${name}-`)));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), `hub-eval-test-${name}-`)));
+  scratchFolders.push(folder);
+  return folder;
 }
+
+// The run below leaves a hub and two clones in its folder. They go when the file is done, as
+// in run-eval.test.mjs; EVAL_TEST_KEEP=1 keeps them to look at.
+after(() => {
+  if (process.env.EVAL_TEST_KEEP) return;
+  for (const folder of scratchFolders) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A folder a late process still writes to: leave it.
+    }
+  }
+});
 
 function agentsFile(agents) {
   const file = join(scratch("agents"), "agents.json");
