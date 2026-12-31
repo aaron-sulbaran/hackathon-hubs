@@ -225,6 +225,9 @@ export function foldEvents(events, team, options = {}) {
         }
         target.owner = event.by;
         target.lane = 'in_flight';
+        // In flight waits on nobody: a claim that goes through lifts a block, for a new owner or the same one.
+        target.needs = null;
+        target.blocker = null;
         if (data.why) target.why = data.why;
         break;
       case 'item.update':

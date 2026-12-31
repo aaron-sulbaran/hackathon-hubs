@@ -29,7 +29,7 @@ export const WEB_TYPES = [
   SCRIPT_EDIT_TYPE,
 ] as const;
 
-/** Types about the whole project, not one thing on the board: they carry no ref. */
+/** Types about the whole project, not one thing on the board: they carry no ref, and no data from the request is stored. */
 const WHOLE_PROJECT_TYPES: readonly string[] = ["submission.mark", "submission.clear"];
 
 export const webEventSchema = z.object({
@@ -72,7 +72,8 @@ export function buildWebEvent(body: unknown, teamIds: string[], nowMs = Date.now
   const ref = createdPrefix ? newRefId(createdPrefix as "t" | "q" | "d" | "g" | "s") : input.ref;
   if (!createdPrefix && !aboutWholeProject && !ref) return { data: null, error: `${input.type} needs a ref.` };
 
-  const made = makeEvent({ by: input.by, via: "web", type: input.type, ref, title: input.title, text: input.text, data: input.data ?? {}, now: nowMs });
+  const data = aboutWholeProject ? {} : (input.data ?? {});
+  const made = makeEvent({ by: input.by, via: "web", type: input.type, ref, title: input.title, text: input.text, data, now: nowMs });
   if (!made.data) return { data: null, error: made.error ?? "Not a valid event." };
   const checked = validateEvent(made.data, { teamIds });
   if (!checked.ok) return { data: null, error: checked.reason };

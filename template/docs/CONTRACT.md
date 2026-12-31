@@ -81,7 +81,7 @@ The samples use `@example.com` addresses and no `githubId` on purpose: an id-pre
 | type | who | ref | data | effect |
 |---|---|---|---|---|
 | `item.add` | anyone | new `t-` | `owner?`, `lane?`, `due?` (ISO with offset), `area?`, `why?` | creates an item, default lane `up_next` |
-| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`; first claim wins (below) |
+| `item.claim` | anyone | item | `why?`, `take?` (true: the current owner agreed) | owner becomes `by`, lane `in_flight`, and a blocked item waits on nobody any more (`needs` and `blocker` cleared); first claim wins (below) |
 | `item.update` | anyone | item | any of `title`, `owner`, `lane`, `status`, `due`, `area` | patches the item |
 | `item.block` | anyone | item | `needs?` (person id or `team`) | lane `needs_human`, `text` says what is needed |
 | `item.done` | anyone | item | `links?` (array of urls or paths) | lane `done` |
