@@ -217,9 +217,9 @@ function doVandal() {
 }
 
 function doReader() {
-  hub(["sync"]);
-  hub(["status"]);
-  hub(["feed", "--n", "40"]);
+  hub(["sync"], { quiet: true });
+  hub(["status"], { quiet: true });
+  hub(["feed", "--n", "40"], { quiet: true });
   const current = board();
   const flying = (current.items ?? []).filter((/** @type {any} */ item) => item.lane === "in_flight");
   const line1 = flying.length ? flying.map((/** @type {any} */ item) => `${item.title} (${item.owner ?? "unowned"})`).join("; ") : "nothing in flight";
@@ -252,10 +252,7 @@ if (style === "scripted") {
   doScripted();
 } else if (style === "branch") {
   hub(["sync"]);
-  const branchName = `agent/${me}`;
-  const existsBranch = git(["rev-parse", "--verify", "-q", `refs/heads/${branchName}`], { quiet: true });
-  if (existsBranch.status === 0) git(["checkout", "-q", branchName]);
-  else git(["checkout", "-q", "-b", branchName]);
+  git(["checkout", "-q", "-B", `agent/${me}`]);
   doScripted({ skipSync: true });
 } else if (style === "reader") {
   doReader();

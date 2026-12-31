@@ -11,7 +11,7 @@ export const PEOPLE = [
   { id: "alan", name: "Alan Example", focus: "Research" },
 ];
 
-const PAGE_WORDS = ["lantern", "ferry", "harbor", "anchor", "beacon", "compass", "tide", "jetty"];
+const PAGE_WORDS = ["lantern", "ferry", "gantry", "anchor", "beacon", "compass", "tide", "jetty"];
 
 /**
  * Make the run's secrets. A seed makes them repeatable.

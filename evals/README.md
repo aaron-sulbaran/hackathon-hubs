@@ -62,8 +62,9 @@ An agent is a command in a JSON file, like `evals/agents.example.json`:
 
 The command runs without a shell, with the agent's clone as the working
 folder. In every element, `{prompt}` becomes the prompt text,
-`{promptFile}` the path of a file holding it, and `{cwd}` the clone. A
-first element starting with `~/` is expanded to the home folder.
+`{promptFile}` the path of a file holding it, `{cwd}` the clone, and
+`{evals}` the absolute path of the `evals` folder. A first element
+starting with `~/` is expanded to the home folder.
 
 - `writes` (default true): false marks an agent that may only read. It can be a reader, never a writer.
 - `reads` (readers only, default "folder"): "folder" means the reader opens the clone's files itself. "output" means it cannot, so its prompt carries what the hub tool printed.

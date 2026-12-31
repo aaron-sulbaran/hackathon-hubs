@@ -42,6 +42,9 @@ function normalizeAgent(name, raw) {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.command) || raw.command.length === 0 || raw.command.some((/** @type {any} */ part) => typeof part !== "string")) {
     return { data: null, error: `agent "${name}" in the agents file needs a command array of strings` };
   }
+  if (!String(raw.command[0]).trim()) {
+    return { data: null, error: `agent "${name}" in the agents file has an empty program` };
+  }
   const timeoutSeconds = raw.timeoutSeconds === undefined ? 600 : Number(raw.timeoutSeconds);
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
     return { data: null, error: `agent "${name}" in the agents file has a bad timeoutSeconds` };
@@ -85,15 +88,19 @@ export function loadAgents(agentsFile) {
   return { data: agents, error: null };
 }
 
+export const evalsFolder = evalsDir;
+
 /**
- * Fill the placeholders in a command and expand a leading ~/ in the program.
+ * Fill the placeholders in a command in one pass per element, and expand a
+ * leading ~/ in the program. One pass means placeholder-like text inside a
+ * filled value, such as the prompt, is left alone.
  * @param {string[]} command
- * @param {{ prompt: string, promptFile: string, cwd: string }} values
+ * @param {{ prompt: string, promptFile: string, cwd: string, evals: string }} values
  * @returns {string[]}
  */
 export function fillCommand(command, values) {
   const filled = command.map((part) =>
-    part.split("{promptFile}").join(values.promptFile).split("{prompt}").join(values.prompt).split("{cwd}").join(values.cwd),
+    part.replace(/\{(prompt|promptFile|cwd|evals)\}/gu, (_match, /** @type {string} */ key) => values[/** @type {"prompt" | "promptFile" | "cwd" | "evals"} */ (key)]),
   );
   if (filled[0] && filled[0].startsWith("~/")) filled[0] = join(homedir(), filled[0].slice(2));
   return filled;

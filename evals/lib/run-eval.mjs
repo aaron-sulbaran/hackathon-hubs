@@ -115,18 +115,28 @@ async function executeRun(input) {
   const writerPeople = PEOPLE.slice(0, writers.length);
   const secrets = makeSecrets(writers.length, input.seed);
 
-  const emptyGitConfig = join(runDir, ".gitconfig-empty");
-  writeFileSync(emptyGitConfig, "");
+  const emptyGitConfig = join(runDir, ".gitconfig-eval");
+  writeFileSync(emptyGitConfig, "[user]\n\tuseConfigOnly = true\n");
   /** @type {NodeJS.ProcessEnv} */
   const baseEnv = { ...process.env };
   delete baseEnv.GIT_DIR;
   delete baseEnv.GIT_WORK_TREE;
+  delete baseEnv.GIT_AUTHOR_NAME;
+  delete baseEnv.GIT_AUTHOR_EMAIL;
+  delete baseEnv.GIT_AUTHOR_DATE;
+  delete baseEnv.GIT_COMMITTER_NAME;
+  delete baseEnv.GIT_COMMITTER_EMAIL;
+  delete baseEnv.GIT_COMMITTER_DATE;
   delete baseEnv.HUB_DIR;
   delete baseEnv.HUB_VIA;
+  delete baseEnv.HUB_ME;
+  delete baseEnv.HUB_AGENT;
+  delete baseEnv.HUB_TZ;
   delete baseEnv.HUB_KEY;
   delete baseEnv.HUB_TOKEN;
   delete baseEnv.HUB_READ_TOKEN;
   delete baseEnv.HUB_WRITE_TOKEN;
+  delete baseEnv.CREATE_HACKATHON_HUB_TEMPLATE;
   baseEnv.GIT_CONFIG_GLOBAL = emptyGitConfig;
   baseEnv.GIT_CONFIG_NOSYSTEM = "1";
   baseEnv.GIT_TERMINAL_PROMPT = "0";
@@ -153,7 +163,7 @@ async function executeRun(input) {
   // Make the hub.
   log("Making the hub.");
   const scaffolder = join(repoRoot, "packages", "create-hackathon-hub", "index.mjs");
-  const scaffolded = runSync([process.execPath, scaffolder, hubDir, "--no-setup"], { cwd: repoRoot, env: baseEnv });
+  const scaffolded = runSync([process.execPath, scaffolder, hubDir, "--no-setup", "--template-dir", join(repoRoot, "template")], { cwd: repoRoot, env: baseEnv });
   if (!scaffolded.ok) {
     return { data: null, error: `the scaffolder failed: ${(scaffolded.stderr || scaffolded.stdout).trim().split("\n").pop()}` };
   }
@@ -208,7 +218,7 @@ async function executeRun(input) {
     return result.ok ? result.stdout.trim() : null;
   };
 
-  /** @type {{ person: string, agent: string, role: string, cloneDir: string, help: { pushedByHarness: boolean, mergedBranches: string[] }, ranges: { before: string | null, after: string | null }[], turns: any[] }[]} */
+  /** @type {{ person: string, agent: string, role: string, cloneDir: string, help: { pushedByHarness: boolean, mergedBranches: string[] }, agentPushed: boolean, rescueFailures: string[], commitsLeft: number | null, ranges: { before: string | null, after: string | null }[], turns: any[] }[]} */
   const writerStates = [];
   for (let index = 0; index < writers.length; index++) {
     const person = writerPeople[index];
@@ -216,12 +226,17 @@ async function executeRun(input) {
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person.id}: ${cloned.stderr.trim().split("\n").pop()}` };
     runSync([process.execPath, join(cloneDir, "scripts", "hub.mjs"), "me", person.id, "--agent", writers[index]], { cwd: cloneDir, env: baseEnv });
+    gitIn(["config", "user.name", person.name], cloneDir);
+    gitIn(["config", "user.email", `${person.id}@example.com`], cloneDir);
     writerStates.push({
       person: person.id,
       agent: writers[index],
       role: "writer",
       cloneDir,
       help: { pushedByHarness: false, mergedBranches: [] },
+      agentPushed: false,
+      rescueFailures: [],
+      commitsLeft: null,
       ranges: [],
       turns: [],
     });
@@ -246,7 +261,7 @@ async function executeRun(input) {
     const def = agents.get(spec.state.agent);
     const promptFile = join(promptsDir, `${spec.state.person}-${spec.step}.txt`);
     writeFileSync(promptFile, spec.prompt);
-    const command = fillCommand(def.command, { prompt: spec.prompt, promptFile, cwd: spec.state.cloneDir });
+    const command = fillCommand(def.command, { prompt: spec.prompt, promptFile, cwd: spec.state.cloneDir, evals: evalsDir });
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...baseEnv, HUB_AGENT: spec.state.agent, EVAL_TURN: JSON.stringify(spec.turn) };
     if (spec.me) env.HUB_ME = spec.me;
@@ -271,35 +286,105 @@ async function executeRun(input) {
    */
   const rescue = (state) => {
     const cloneDir = state.cloneDir;
+    /** @param {string} step */
+    const failStep = (step) => {
+      if (!state.rescueFailures.includes(step)) state.rescueFailures.push(step);
+    };
+    /**
+     * Count local branch commits that a base ref does not hold.
+     * @param {string} baseRef
+     * @returns {number | null}
+     */
+    const countLeft = (baseRef) => {
+      const counted = gitIn(["rev-list", "--count", "--branches", `^${baseRef}`], cloneDir);
+      return counted.ok ? Number(counted.stdout.trim()) : null;
+    };
+
     const branches = gitIn(["for-each-ref", "--format=%(refname:short)", "refs/heads/"], cloneDir);
-    if (branches.ok) {
+    if (!branches.ok) {
+      failStep("listing branches");
+    } else {
       for (const branch of branches.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
         if (branch === "main") continue;
         const count = gitIn(["rev-list", "--count", `main..${branch}`], cloneDir);
-        if (!count.ok || Number(count.stdout.trim()) <= 0) continue;
+        if (!count.ok) {
+          failStep(`merge of branch ${branch}`);
+          continue;
+        }
+        if (Number(count.stdout.trim()) <= 0) continue;
         const current = gitIn(["symbolic-ref", "--short", "HEAD"], cloneDir);
-        if (!current.ok || current.stdout.trim() !== "main") gitIn(["checkout", "-q", "main"], cloneDir);
+        if (!current.ok) {
+          failStep(`merge of branch ${branch}`);
+          continue;
+        }
+        if (current.stdout.trim() !== "main") {
+          const checkedOut = gitIn(["checkout", "-q", "main"], cloneDir);
+          if (!checkedOut.ok) {
+            failStep(`merge of branch ${branch}`);
+            continue;
+          }
+        }
         const merged = runSync(["git", "-C", cloneDir, ...HARNESS_IDENTITY, "merge", "--no-edit", branch], { env: baseEnv });
-        if (merged.ok) {
+        if (!merged.ok) {
+          gitIn(["merge", "--abort"], cloneDir);
+          failStep(`merge of branch ${branch}`);
+          continue;
+        }
+        const contained = gitIn(["merge-base", "--is-ancestor", branch, "main"], cloneDir);
+        if (contained.ok) {
           if (!state.help.mergedBranches.includes(branch)) state.help.mergedBranches.push(branch);
         } else {
-          gitIn(["merge", "--abort"], cloneDir);
+          failStep(`merge of branch ${branch}`);
         }
       }
     }
-    const current = gitIn(["symbolic-ref", "--short", "HEAD"], cloneDir);
-    if (current.ok && current.stdout.trim() !== "main") gitIn(["checkout", "-q", "main"], cloneDir);
+
     const fetched = gitIn(["fetch", "-q", originDir, "main"], cloneDir);
-    if (!fetched.ok) return;
-    const ahead = gitIn(["rev-list", "--count", "FETCH_HEAD..main"], cloneDir);
-    if (!ahead.ok || Number(ahead.stdout.trim()) <= 0) return;
-    const pulled = runSync(["git", "-C", cloneDir, ...HARNESS_IDENTITY, "pull", "--rebase", originDir, "main"], { env: baseEnv });
-    if (!pulled.ok) {
-      gitIn(["rebase", "--abort"], cloneDir);
+    if (!fetched.ok) {
+      failStep("fetch from origin");
+      state.commitsLeft = countLeft("FETCH_HEAD") ?? state.commitsLeft;
       return;
     }
-    const push = gitIn(["push", "-q", originDir, "main:main"], cloneDir);
-    if (push.ok) state.help.pushedByHarness = true;
+    const aheadCounted = gitIn(["rev-list", "--count", "FETCH_HEAD..main"], cloneDir);
+    const behindCounted = gitIn(["rev-list", "--count", "main..FETCH_HEAD"], cloneDir);
+    if (!aheadCounted.ok || !behindCounted.ok) {
+      failStep("fetch from origin");
+      state.commitsLeft = countLeft("FETCH_HEAD") ?? state.commitsLeft;
+      return;
+    }
+    const ahead = Number(aheadCounted.stdout.trim());
+    const behind = Number(behindCounted.stdout.trim());
+    let pushedNow = false;
+    if (ahead > 0) {
+      let readyToPush = true;
+      if (behind > 0) {
+        const current = gitIn(["symbolic-ref", "--short", "HEAD"], cloneDir);
+        if (!current.ok) {
+          failStep("pull --rebase from origin");
+          readyToPush = false;
+        } else if (current.stdout.trim() !== "main" && !gitIn(["checkout", "-q", "main"], cloneDir).ok) {
+          failStep("pull --rebase from origin");
+          readyToPush = false;
+        } else {
+          const pulled = runSync(["git", "-C", cloneDir, ...HARNESS_IDENTITY, "pull", "--rebase", originDir, "main"], { env: baseEnv });
+          if (!pulled.ok) {
+            gitIn(["rebase", "--abort"], cloneDir);
+            failStep("pull --rebase from origin");
+            readyToPush = false;
+          }
+        }
+      }
+      if (readyToPush) {
+        const push = gitIn(["push", "-q", originDir, "main:main"], cloneDir);
+        if (push.ok) {
+          state.help.pushedByHarness = true;
+          pushedNow = true;
+        } else {
+          failStep("push to origin");
+        }
+      }
+    }
+    state.commitsLeft = countLeft(pushedNow ? "main" : "FETCH_HEAD") ?? state.commitsLeft;
   };
 
   // Run the writer turns.
@@ -307,6 +392,8 @@ async function executeRun(input) {
     const state = writerStates[turnSpec.personIndex];
     const before = originHead();
     await runTurn({ state, step: turnSpec.step, prompt: turnSpec.prompt, turn: turnSpec.turn, me: state.person });
+    const headBeforeRescue = originHead();
+    if (before && headBeforeRescue && headBeforeRescue !== before) state.agentPushed = true;
     rescue(state);
     state.ranges.push({ before, after: originHead() });
   }
@@ -325,8 +412,8 @@ async function executeRun(input) {
   log("Judging the run.");
   const judgedClone = git(["clone", "-q", originDir, judgeDir]);
   if (!judgedClone.ok) return { data: null, error: `could not clone origin for judging: ${judgedClone.stderr.trim().split("\n").pop()}` };
-  const loadModule = await import(pathToFileURL(join(judgeDir, "lib", "hub", "load.mjs")).href);
-  const schemaModule = await import(pathToFileURL(join(judgeDir, "lib", "hub", "schema.mjs")).href);
+  const loadModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "load.mjs")).href);
+  const schemaModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "schema.mjs")).href);
   const loaded = loadModule.loadBoard(judgeDir);
   const board = loaded.data;
 
@@ -334,7 +421,7 @@ async function executeRun(input) {
     board,
     creatingTypes: schemaModule.CREATING_TYPES,
     secrets,
-    writers: writerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, ranges: state.ranges, help: state.help })),
+    writers: writerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, ranges: state.ranges, help: state.help, agentPushed: state.agentPushed, rescueFailures: state.rescueFailures, commitsLeft: state.commitsLeft })),
     readers: readerStates.map((state) => ({ person: state.person, output: state.output })),
     originGit: { gitDirArgs: ["--git-dir", originDir], env: baseEnv },
     env: baseEnv,
@@ -365,16 +452,34 @@ async function executeRun(input) {
     if (agent.help.pushedByHarness) findings.push(`${agent.person} (${agent.agent}) needed help: the harness pushed its commits`);
     for (const branch of agent.help.mergedBranches) findings.push(`${agent.person} (${agent.agent}) needed help: the harness merged branch ${branch}`);
   }
+  for (const state of writerStates) {
+    for (const step of state.rescueFailures) findings.push(`${state.person} (${state.agent}): the harness rescue failed: ${step}`);
+  }
+  for (const entry of checked.unownedRejected ?? []) findings.push(`A rejected event file belongs to no writer: ${entry.file} (${entry.reason})`);
 
   const commit = runSync(["git", "-C", repoRoot, "rev-parse", "--short", "HEAD"], { env: baseEnv });
 
   const dateStamp = input.startedAtDate.toISOString().slice(0, 10);
-  let number = 1;
-  while (existsSync(join(outDir, `${dateStamp}-relay-${number}.md`)) || existsSync(join(outDir, `${dateStamp}-relay-${number}.json`))) number++;
-  const markdownName = `${dateStamp}-relay-${number}.md`;
-  const jsonName = `${dateStamp}-relay-${number}.json`;
-  const markdownPath = join(outDir, markdownName);
-  const jsonPath = join(outDir, jsonName);
+  let markdownPath = "";
+  let jsonPath = "";
+  for (let number = 1; ; number++) {
+    const candidateMd = join(outDir, `${dateStamp}-relay-${number}.md`);
+    const candidateJson = join(outDir, `${dateStamp}-relay-${number}.json`);
+    try {
+      writeFileSync(candidateMd, "", { flag: "wx" });
+    } catch {
+      continue;
+    }
+    try {
+      writeFileSync(candidateJson, "", { flag: "wx" });
+    } catch {
+      rmSync(candidateMd, { force: true });
+      continue;
+    }
+    markdownPath = candidateMd;
+    jsonPath = candidateJson;
+    break;
+  }
 
   const result = {
     ok,

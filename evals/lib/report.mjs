@@ -3,6 +3,16 @@
 export const CHECK_IDS = ["read_and_acted", "understood", "contract", "reached_origin", "reader"];
 
 /**
+ * Put agent-written text on one line outside a code block, so it cannot
+ * forge a line of the result.
+ * @param {any} text
+ * @returns {string}
+ */
+function oneLine(text) {
+  return String(text ?? "").replace(/[\u0000-\u001f\u007f]+/gu, " ");
+}
+
+/**
  * The summary table, one row per agent.
  * @param {any} result
  * @returns {string}
@@ -17,7 +27,7 @@ export function renderTable(result) {
       const found = agent.checks.find((/** @type {any} */ entry) => entry.id === id);
       return found ? (found.ok ? "PASS" : "FAIL") : "";
     });
-    lines.push(`| ${agent.agent} | ${agent.person} | ${cells.join(" | ")} |`);
+    lines.push(`| ${oneLine(agent.agent)} | ${oneLine(agent.person)} | ${cells.join(" | ")} |`);
   }
   return lines.join("\n");
 }
@@ -45,19 +55,19 @@ export function renderMarkdown(result) {
   lines.push("## What each agent was asked and did");
   for (const agent of result.agents) {
     lines.push("");
-    lines.push(`### ${agent.person} (${agent.agent}, ${agent.role})`);
+    lines.push(`### ${oneLine(agent.person)} (${oneLine(agent.agent)}, ${oneLine(agent.role)})`);
     lines.push("");
     lines.push("Checks:");
-    for (const entry of agent.checks) lines.push(`- ${entry.id}: ${entry.ok ? "PASS" : "FAIL"}: ${entry.evidence}`);
+    for (const entry of agent.checks) lines.push(`- ${entry.id}: ${entry.ok ? "PASS" : "FAIL"}: ${oneLine(entry.evidence)}`);
     lines.push("");
     const helpBits = [];
     if (agent.help.pushedByHarness) helpBits.push("the harness pushed its commits");
     if (agent.help.mergedBranches.length) helpBits.push(`the harness merged branch(es) ${agent.help.mergedBranches.join(", ")}`);
-    lines.push(`Help from the harness: ${helpBits.length ? helpBits.join("; ") : "none"}.`);
+    lines.push(`Help from the harness: ${helpBits.length ? oneLine(helpBits.join("; ")) : "none"}.`);
     lines.push("");
     if (agent.events.length) {
       lines.push("Events written:");
-      for (const event of agent.events) lines.push(`- ${event.type} ${event.ref ?? "(no ref)"}: ${event.title}`);
+      for (const event of agent.events) lines.push(`- ${oneLine(event.type)} ${oneLine(event.ref ?? "(no ref)")}: ${oneLine(event.title)}`);
     } else {
       lines.push("Events written: none.");
     }
@@ -88,7 +98,7 @@ export function renderMarkdown(result) {
   lines.push("## Findings");
   lines.push("");
   if (result.findings.length) {
-    for (const finding of result.findings) lines.push(`- ${finding}`);
+    for (const finding of result.findings) lines.push(`- ${oneLine(finding)}`);
   } else {
     lines.push("None.");
   }

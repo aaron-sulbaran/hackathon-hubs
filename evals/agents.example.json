@@ -1,12 +1,12 @@
 {
   "agents": {
     "example-writer": {
-      "command": ["node", "evals/agents/scripted.mjs", "--style", "scripted"],
+      "command": ["node", "{evals}/agents/scripted.mjs", "--style", "scripted"],
       "writes": true,
       "timeoutSeconds": 600
     },
     "example-reader": {
-      "command": ["node", "evals/agents/scripted.mjs", "--style", "reader"],
+      "command": ["node", "{evals}/agents/scripted.mjs", "--style", "reader"],
       "writes": false,
       "reads": "folder",
       "timeoutSeconds": 600

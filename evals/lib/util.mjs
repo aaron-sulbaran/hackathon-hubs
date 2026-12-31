@@ -1,7 +1,7 @@
 // Shared helpers for the eval harness. Node built-ins only.
 import { spawn, spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 
 /**
  * A small deterministic PRNG (mulberry32).
@@ -62,19 +62,46 @@ export function runAgent(command, options) {
     let output = "";
     let timedOut = false;
     let settled = false;
-    /** @param {number | null} exitCode */
-    const finish = (exitCode) => {
+    /** @type {number | null} */
+    let exitCode = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let graceTimer = null;
+    /** @type {import("node:child_process").ChildProcess | null} */
+    let child = null;
+    /** @param {number | null} code */
+    const finish = (code) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
+      try {
+        child?.stdout?.destroy();
+      } catch {
+        // The pipe is already gone.
+      }
+      try {
+        child?.stderr?.destroy();
+      } catch {
+        // The pipe is already gone.
+      }
       resolvePromise({
-        exitCode,
+        exitCode: code,
         timedOut,
         seconds: Math.round(((Date.now() - started) / 1000) * 10) / 10,
         output,
       });
     };
-    let child;
+    /**
+     * Finish soon even if a descendant keeps the output pipes open.
+     * @param {number | null} code
+     * @param {number} delayMs
+     */
+    const finishAfterGrace = (code, delayMs) => {
+      if (settled || graceTimer) return;
+      graceTimer = setTimeout(() => finish(code), delayMs);
+    };
     try {
       child = spawn(command[0], command.slice(1), {
         cwd: options.cwd,
@@ -87,8 +114,9 @@ export function runAgent(command, options) {
       finish(null);
       return;
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
+      if (!child) return;
       if (child.pid) {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -106,6 +134,7 @@ export function runAgent(command, options) {
           // The process already ended.
         }
       }
+      finishAfterGrace(exitCode, 500);
     }, Math.max(1, options.timeoutSeconds) * 1000);
     /** @param {Buffer} chunk */
     const onData = (chunk) => {
@@ -116,9 +145,13 @@ export function runAgent(command, options) {
     child.stderr?.on("data", onData);
     child.on("error", (error) => {
       output += error instanceof Error ? error.message : String(error);
-      finish(null);
+      finishAfterGrace(null, 200);
     });
-    child.on("close", (code) => finish(code));
+    child.on("exit", (code) => {
+      exitCode = code;
+      finishAfterGrace(code, 200);
+    });
+    child.on("close", (code) => finish(code ?? exitCode));
   });
 }
 
@@ -128,6 +161,25 @@ export function runAgent(command, options) {
  * @param {{ runDir: string, outDir: string }} dirs
  * @returns {(text: string) => string}
  */
+/** @returns {string} the full name git would guess for this machine's user, or "" */
+function guessedGitName() {
+  try {
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+    delete env.GIT_AUTHOR_NAME;
+    delete env.GIT_AUTHOR_EMAIL;
+    delete env.GIT_COMMITTER_NAME;
+    delete env.GIT_COMMITTER_EMAIL;
+    delete env.EMAIL;
+    const result = spawnSync("git", ["var", "GIT_AUTHOR_IDENT"], { env, encoding: "utf8", timeout: 5000 });
+    if (result.status !== 0) return "";
+    const match = /^(.*?) </u.exec((result.stdout ?? "").trim());
+    return match ? match[1].trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 export function makeScrubber(dirs) {
   /** @type {[string, string][]} */
   const pairs = [];
@@ -141,6 +193,15 @@ export function makeScrubber(dirs) {
   add(tmpdir(), "<tmp>");
   add(realpathOrSelf(tmpdir()), "<tmp>");
   add(homedir(), "~");
+  let login = "";
+  try {
+    login = userInfo().username ?? "";
+  } catch {
+    login = "";
+  }
+  if (login.length >= 3) add(login, "<user>");
+  const fullName = guessedGitName();
+  if (fullName.length >= 3) add(fullName, "<name>");
   pairs.sort((a, b) => b[0].length - a[0].length);
   const unique = [...new Map(pairs).entries()];
   return (text) => {

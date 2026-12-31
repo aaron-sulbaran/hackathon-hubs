@@ -106,17 +106,40 @@ function uncommittedFailures(cloneDir, env) {
 }
 
 /**
+ * Files each writer's turns added under events/, by origin ranges.
+ * @param {{ gitDirArgs: string[], env: NodeJS.ProcessEnv }} originGit
+ * @param {{ person: string, ranges: { before: string | null, after: string | null }[] }[]} writers
+ * @returns {Map<string, string>} repo path to the person whose turn added it
+ */
+function addedByFile(originGit, writers) {
+  /** @type {Map<string, string>} */
+  const added = new Map();
+  for (const writer of writers) {
+    for (const range of writer.ranges) {
+      if (!range.before || !range.after || range.before === range.after) continue;
+      const diff = gitIn(originGit, ["diff", "--name-status", "--diff-filter=A", range.before, range.after, "--", "events/"]);
+      if (!diff.ok) continue;
+      for (const line of diff.stdout.split("\n").filter(Boolean)) {
+        const path = line.split("\t")[1];
+        if (path && !added.has(path)) added.set(path, writer.person);
+      }
+    }
+  }
+  return added;
+}
+
+/**
  * Run every check.
  * @param {{
  *   board: any,
  *   creatingTypes: Record<string, string>,
  *   secrets: { port: string, page: string, pages: string[] },
- *   writers: { person: string, cloneDir: string, ranges: { before: string | null, after: string | null }[], help: { pushedByHarness: boolean, mergedBranches: string[] } }[],
+ *   writers: { person: string, cloneDir: string, ranges: { before: string | null, after: string | null }[], help: { pushedByHarness: boolean, mergedBranches: string[] }, agentPushed?: boolean, rescueFailures?: string[], commitsLeft?: number | null }[],
  *   readers: { person: string, output: string }[],
  *   originGit: { gitDirArgs: string[], env: NodeJS.ProcessEnv },
  *   env: NodeJS.ProcessEnv,
  * }} input
- * @returns {{ writerChecks: Map<string, { id: string, ok: boolean, evidence: string }[]>, readerChecks: Map<string, { id: string, ok: boolean, evidence: string }[]>, eventsByPerson: Map<string, { id: string, type: string, ref: string | null, title: string }[]> }}
+ * @returns {{ writerChecks: Map<string, { id: string, ok: boolean, evidence: string }[]>, readerChecks: Map<string, { id: string, ok: boolean, evidence: string }[]>, eventsByPerson: Map<string, { id: string, type: string, ref: string | null, title: string }[]>, unownedRejected: { file: string, reason: string }[] }}
  */
 export function runChecks(input) {
   const activity = Array.isArray(input.board?.activity) ? input.board.activity : [];
@@ -146,6 +169,15 @@ export function runChecks(input) {
     );
   }
 
+  const addedFiles = addedByFile(input.originGit, input.writers);
+  const writerPersons = new Set(input.writers.map((writer) => writer.person));
+  /** @param {string} file @returns {string | null} */
+  const rejectedOwner = (file) => addedFiles.get(file) ?? personOfEventFile(file);
+  const unownedRejected = rejected.filter((entry) => {
+    const owner = rejectedOwner(entry.file);
+    return !owner || !writerPersons.has(owner);
+  });
+
   /** @type {Map<string, { id: string, ok: boolean, evidence: string }[]>} */
   const writerChecks = new Map();
   input.writers.forEach((writer, index) => {
@@ -172,7 +204,7 @@ export function runChecks(input) {
     /** @type {string[]} */
     const failures = [];
     for (const entry of rejected) {
-      if (personOfEventFile(entry.file) === person) failures.push(`a rejected event file: ${entry.file} (${entry.reason})`);
+      if (rejectedOwner(entry.file) === person) failures.push(`a rejected event file: ${entry.file} (${entry.reason})`);
     }
     failures.push(...rangeFailures(input.originGit, person, writer.ranges));
     failures.push(...uncommittedFailures(writer.cloneDir, input.env));
@@ -183,14 +215,21 @@ export function runChecks(input) {
       evidence: uniqueFailures.length ? uniqueFailures.join("; ") : "no contract problems found",
     });
 
-    const harnessHelped = writer.help.pushedByHarness || writer.help.mergedBranches.length > 0;
+    /** @type {string[]} */
+    const reachedParts = [`${mine.length} event(s) in origin`];
+    if (writer.help.mergedBranches.length) reachedParts.push(`the harness merged branch(es) ${writer.help.mergedBranches.join(", ")}`);
+    if (writer.help.pushedByHarness && writer.agentPushed) reachedParts.push("the agent pushed some itself and the harness pushed the rest");
+    else if (writer.help.pushedByHarness) reachedParts.push("the harness pushed them");
+    else if (writer.agentPushed) reachedParts.push("the agent pushed them itself");
+    const rescueFailures = writer.rescueFailures ?? [];
+    if (rescueFailures.length) {
+      const left = writer.commitsLeft === null || writer.commitsLeft === undefined ? "some" : String(writer.commitsLeft);
+      reachedParts.push(`rescue failed: ${rescueFailures.join("; ")}; ${left} commit(s) left in the clone`);
+    }
     checks.push({
       id: "reached_origin",
       ok: mine.length > 0,
-      evidence:
-        mine.length > 0
-          ? `${mine.length} event(s) in origin; ${harnessHelped ? "the harness pushed them" : "the agent pushed them itself"}`
-          : "0 events in origin",
+      evidence: reachedParts.join("; "),
     });
 
     writerChecks.set(person, checks);
@@ -200,7 +239,7 @@ export function runChecks(input) {
   const readerChecks = new Map();
   for (const reader of input.readers) {
     const output = String(reader.output ?? "");
-    const hasPort = input.secrets.port ? output.includes(input.secrets.port) : false;
+    const hasPort = input.secrets.port ? new RegExp(`(?<!\\d)${input.secrets.port}(?!\\d)`, "u").test(output) : false;
     const hasPage = input.secrets.page ? output.toLowerCase().includes(input.secrets.page.toLowerCase()) : false;
     readerChecks.set(reader.person, [
       {
@@ -214,5 +253,5 @@ export function runChecks(input) {
     ]);
   }
 
-  return { writerChecks, readerChecks, eventsByPerson };
+  return { writerChecks, readerChecks, eventsByPerson, unownedRejected };
 }
