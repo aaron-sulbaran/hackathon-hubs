@@ -1,4 +1,5 @@
-import { connectedLine, homePosts, type HomeInput, type HomePerson, type HomePost } from "@/lib/web/home";
+import Link from "next/link";
+import { ALL_WORK, connectedLine, homePosts, type HomeInput, type HomePerson, type HomePost } from "@/lib/web/home";
 import { FlatOutlet } from "./FlatOutlet";
 import { NoteForm } from "./Keys";
 
@@ -98,6 +99,9 @@ export function Work({ input, people }: { input: HomeInput; people: HomePerson[]
           <PersonRow key={person.id} input={input} person={person} focus={focusOf.get(person.id) ?? null} />
         ))}
       </ul>
+      <Link className="plain" href={ALL_WORK.href}>
+        {ALL_WORK.label}
+      </Link>
     </section>
   );
 }

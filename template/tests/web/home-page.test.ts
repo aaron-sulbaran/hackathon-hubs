@@ -172,6 +172,9 @@ describe("the home page's markup", () => {
   it("shows the schedule and the handbook the data hands it, and leads to the whole schedule", () => {
     const source = pageSource();
     expect(source).toContain("WHOLE_SCHEDULE");
+    // Every item and every post are one click away, on the board page.
+    for (const link of ["ALL_WORK", "ALL_POSTS"]) expect(source).toMatch(new RegExp(`href=\\{${link}\\.href\\}`));
+    expect(read("app/(hub)/board/page.tsx")).toContain('id="feed-heading"');
     expect(source).not.toContain("Whole schedule");
     for (const words of ["No schedule yet", "Nothing left on the schedule", "Not filled in yet"]) expect(source).not.toContain(words);
     // What a person's row and a post open to: every file, the tool, what the post was about.

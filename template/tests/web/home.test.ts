@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { foldEvents } from "@/lib/hub/fold.mjs";
 import { makeEvent, SETUP_AGENT } from "@/lib/hub/schema.mjs";
-import { agentNotePost, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
+import { agentNotePost, ALL_POSTS, ALL_WORK, CABLE_ORDER, CABLES, cableAt, CANNOT_READ, CANNOT_SAVE, CONFIG_MISTAKE, connectedLine, headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, isHomePath, needsShown, NO_POSTS, nothingNeeded, nowFrom, pressed, replyPost, takeBackPost, toolName, WHO_COOKIE, whoFrom, WHOLE_SCHEDULE, type HomeAct, type HomeInput, type HomeNeed } from "@/lib/web/home";
 import { buildWebEvent } from "@/lib/web/event-input";
 import { parseKbPage } from "@/lib/web/kb";
 import type { AgendaEntry } from "@/lib/web/playbook";
@@ -654,6 +654,9 @@ describe("schedule", () => {
     for (const agenda of [[], undefined]) expect(homeSchedule(bare(clockAt("06:30"), { agenda }))).toEqual({ rows: [], empty: "No schedule yet. Ask your agent to add the event\u2019s schedule to the hub." });
     expect(homeSchedule(bare(clockAt("16:30"), { agenda: sunday }))).toEqual({ rows: [], empty: "Nothing left on the schedule." });
     expect(WHOLE_SCHEDULE).toEqual({ label: "Whole schedule", href: "/calendar" });
+    // The board page has every item and every post. The home page has no other way there.
+    expect(ALL_WORK).toEqual({ label: "All work", href: "/board" });
+    expect(ALL_POSTS).toEqual({ label: "All posts", href: "/board#feed-heading" });
   });
 });
 

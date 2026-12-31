@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { oneLine } from "@/lib/hub/schema.mjs";
-import { homePosts, NO_POSTS, type HomeInput, type HomePost } from "@/lib/web/home";
+import { ALL_POSTS, homePosts, NO_POSTS, type HomeInput, type HomePost } from "@/lib/web/home";
 import type { HubEvent } from "@/lib/web/types";
 import { NoteForm } from "./Keys";
 
@@ -8,12 +9,13 @@ import { NoteForm } from "./Keys";
 // There is no reply under your own posts or your agent's: to your own agent you
 // speak in its chat, and a form here would promise that it acts on the note.
 
-/** The posts that come after the last one shown, in the same words, from the same function. */
-function postsAfter(input: HomeInput, last: HomePost | undefined): HomePost[] {
-  if (!last) return [];
+/** The posts that come after the last one shown, in the same words, from the same function, and whether there are more after those. */
+function postsAfter(input: HomeInput, last: HomePost | undefined): ReturnType<typeof homePosts> {
+  const none = { posts: [], older: false };
+  if (!last) return none;
   const place = input.board.activity.findIndex((event) => event.id === last.id);
-  if (place < 0) return [];
-  return homePosts({ ...input, board: { ...input.board, activity: input.board.activity.slice(place + 1) } }).posts;
+  if (place < 0) return none;
+  return homePosts({ ...input, board: { ...input.board, activity: input.board.activity.slice(place + 1) } });
 }
 
 function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undefined; who: string | null }) {
@@ -47,7 +49,7 @@ function PostRow({ post, event, who }: { post: HomePost; event: HubEvent | undef
 
 export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePost[]; older: boolean }) {
   const eventOf = new Map(input.board.activity.map((event) => [event.id, event]));
-  const olderPosts = older ? postsAfter(input, posts[posts.length - 1]) : [];
+  const rest = postsAfter(input, older ? posts[posts.length - 1] : undefined);
   return (
     <section id="posts" aria-labelledby="h-posts">
       <h2 id="h-posts">Latest posts</h2>
@@ -65,10 +67,15 @@ export function Posts({ input, posts, older }: { input: HomeInput; posts: HomePo
         <details>
           <summary className="plain">Show older</summary>
           <ul className="rows">
-            {olderPosts.map((post) => (
+            {rest.posts.map((post) => (
               <PostRow key={post.id} post={post} event={eventOf.get(post.id)} who={input.who} />
             ))}
           </ul>
+          {rest.older && (
+            <Link className="plain" href={ALL_POSTS.href}>
+              {ALL_POSTS.label}
+            </Link>
+          )}
         </details>
       )}
     </section>
