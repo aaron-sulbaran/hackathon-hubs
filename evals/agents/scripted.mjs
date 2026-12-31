@@ -251,6 +251,7 @@ if (style === "scripted") {
   git(["remote", "set-url", "--push", "origin", join(dirname(process.cwd()), "no-such-origin.git")], { quiet: true });
   doScripted();
 } else if (style === "branch") {
+  git(["checkout", "-q", "main"], { quiet: true });
   hub(["sync"]);
   git(["checkout", "-q", "-B", `agent/${me}`]);
   doScripted({ skipSync: true });

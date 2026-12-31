@@ -1,6 +1,7 @@
 // Run one eval: make a hub, give every agent a clone, run the scenario,
 // judge the result from the hub's own event files, and write the result.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -158,9 +159,30 @@ async function executeRun(input) {
   const originDir = join(runDir, "origin.git");
   const clonesDir = join(runDir, "clones");
   const judgeDir = join(runDir, "judge");
+  const rescueDir = join(runDir, "rescue");
   const promptsDir = join(runDir, "prompts");
+  const gitconfigDir = join(runDir, "gitconfig");
   mkdirSync(clonesDir, { recursive: true });
   mkdirSync(promptsDir, { recursive: true });
+  mkdirSync(gitconfigDir, { recursive: true });
+  /** @param {string[]} args */
+  const gitRescue = (args) => runSync(["git", "-C", rescueDir, ...SAFE_GIT, ...args], { env: baseEnv });
+  const tokenFile = join(runDir, ".push-token");
+  const setPushToken = () => {
+    const token = randomBytes(24).toString("hex");
+    writeFileSync(tokenFile, token);
+    baseEnv.HUB_EVAL_PUSH_TOKEN = token;
+  };
+  /** @param {string} person @returns {string} a global git config file only this agent gets */
+  const agentGitConfig = (person) => {
+    const file = join(gitconfigDir, person);
+    writeFileSync(file, "[user]\n\tuseConfigOnly = true\n");
+    return file;
+  };
+  /** @param {any} state @returns {boolean} */
+  const fetchAgentBranches = (state) => gitRescue(["fetch", "-q", "--prune", state.cloneDir, `+refs/heads/*:refs/rescue/${state.person}/*`]).ok;
+  /** @type {{ person: string, role: string, before: string | null, after: string | null }[]} */
+  const orderedTurns = [];
 
   // Make the hub.
   log("Making the hub.");
@@ -209,6 +231,9 @@ async function executeRun(input) {
   // Origin and clones.
   const bare = git(["init", "--bare", "-b", "main", originDir]);
   if (!bare.ok && !git(["init", "--bare", originDir]).ok) return { data: null, error: "could not make the bare origin" };
+  writeFileSync(join(originDir, "hooks", "pre-receive"), `#!/bin/sh\nexpected=$(cat "${tokenFile}" 2>/dev/null)\nif [ -n "$expected" ] && [ "$HUB_EVAL_PUSH_TOKEN" = "$expected" ]; then exit 0; fi\necho "push refused by the eval harness" >&2\nexit 1\n`, { mode: 0o755 });
+  try { chmodSync(join(originDir, "hooks", "pre-receive"), 0o755); } catch { /* the mode above is enough where it counts */ }
+  setPushToken();
   if (!gitIn(["remote", "add", "origin", originDir], hubDir).ok) gitIn(["remote", "set-url", "origin", originDir], hubDir);
   const pushed = gitIn(["push", "-q", "origin", "main"], hubDir);
   if (!pushed.ok) return { data: null, error: `could not push the hub to origin: ${pushed.stderr.trim().split("\n").pop()}` };
@@ -227,13 +252,14 @@ async function executeRun(input) {
     const cloneDir = join(clonesDir, person.id);
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person.id}: ${cloned.stderr.trim().split("\n").pop()}` };
-    runSync([process.execPath, pinnedHubTool, "me", person.id, "--agent", writers[index]], { cwd: cloneDir, env: { ...baseEnv, HUB_DIR: cloneDir } });
+    runSync([process.execPath, pinnedHubTool, "me", person.id, "--agent", agents.get(writers[index])?.label ?? writers[index]], { cwd: cloneDir, env: { ...baseEnv, HUB_DIR: cloneDir } });
     gitIn(["config", "user.name", person.name], cloneDir);
     gitIn(["config", "user.email", `${person.id}@example.com`], cloneDir);
     writerStates.push({
       person: person.id,
       agent: writers[index],
       displayAgent: agents.get(writers[index])?.label ?? writers[index],
+      gitConfigFile: agentGitConfig(person.id),
       role: "writer",
       cloneDir,
       help: { pushedByHarness: false, mergedBranches: [] },
@@ -253,8 +279,14 @@ async function executeRun(input) {
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person}: ${cloned.stderr.trim().split("\n").pop()}` };
     gitIn(["remote", "set-url", "--push", "origin", join(runDir, "no-such-origin.git")], cloneDir);
-    readerStates.push({ person, agent: readers[index], displayAgent: agents.get(readers[index])?.label ?? readers[index], role: "reader", cloneDir, help: { pushedByHarness: false, mergedBranches: [] }, turns: [], output: "" });
+    readerStates.push({ person, agent: readers[index], displayAgent: agents.get(readers[index])?.label ?? readers[index], gitConfigFile: agentGitConfig(person), role: "reader", cloneDir, help: { pushedByHarness: false, mergedBranches: [] }, turns: [], output: "" });
   }
+
+  const rescueCloned = git(["clone", "-q", originDir, rescueDir]);
+  if (!rescueCloned.ok) return { data: null, error: `could not clone for the rescue: ${rescueCloned.stderr.trim().split("\n").pop()}` };
+  gitRescue(["config", "user.name", "Hub Eval"]);
+  gitRescue(["config", "user.email", "eval@example.com"]);
+  gitRescue(["config", "commit.gpgsign", "false"]);
 
   /**
    * Run one turn and record it.
@@ -267,7 +299,7 @@ async function executeRun(input) {
     writeFileSync(promptFile, spec.prompt);
     const command = fillCommand(def.command, { prompt: spec.prompt, promptFile, cwd: spec.state.cloneDir, evals: evalsDir });
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...baseEnv, HUB_AGENT: spec.state.agent, EVAL_TURN: JSON.stringify(spec.turn) };
+    const env = { ...baseEnv, GIT_CONFIG_GLOBAL: spec.state.gitConfigFile ?? baseEnv.GIT_CONFIG_GLOBAL, HUB_AGENT: spec.state.displayAgent ?? spec.state.agent, EVAL_TURN: JSON.stringify(spec.turn) };
     if (spec.me) env.HUB_ME = spec.me;
     else delete env.HUB_ME;
     log(`Turn ${spec.step} for ${spec.state.person} (${spec.state.agent}) starts.`);
@@ -290,21 +322,11 @@ async function executeRun(input) {
    * @param {any} state
    */
   const rescue = (state) => {
-    const cloneDir = state.cloneDir;
+    const prefix = `refs/rescue/${state.person}/`;
     /** @param {string} step */
     const failStep = (step) => {
       if (!state.rescueFailures.includes(step)) state.rescueFailures.push(step);
     };
-    /**
-     * Count local branch commits that a base ref does not hold.
-     * @param {string} baseRef
-     * @returns {number | null}
-     */
-    const countLeft = (baseRef) => {
-      const counted = gitIn(["rev-list", "--count", "--branches", `^${baseRef}`], cloneDir);
-      return counted.ok ? Number(counted.stdout.trim()) : null;
-    };
-
     /** @returns {boolean} whether a pending merged branch is in origin's main */
     const promotePending = (pushedNow) => {
       let reached = false;
@@ -319,45 +341,66 @@ async function executeRun(input) {
       });
       return reached;
     };
+    /** @returns {number | null} fetched commits that origin's main does not hold */
+    const countLeft = () => {
+      const headNow = originHead();
+      if (!headNow) return null;
+      const refsListed = gitRescue(["for-each-ref", "--format=%(refname)", prefix]);
+      if (!refsListed.ok) return null;
+      const refs = refsListed.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (!refs.length) return 0;
+      const counted = gitRescue(["rev-list", "--count", ...refs, `^${headNow}`]);
+      return counted.ok ? Number(counted.stdout.trim()) : null;
+    };
 
-    const fetched = gitIn(["fetch", "-q", originDir, "main"], cloneDir);
-    if (!fetched.ok) failStep("fetch from origin");
+    const fetchedAgent = fetchAgentBranches(state);
+    if (!fetchedAgent) failStep("fetch from the agent's clone");
+    const fetchedOrigin = gitRescue(["fetch", "-q", originDir, "+refs/heads/main:refs/rescue-origin/main"]);
+    if (!fetchedOrigin.ok) failStep("fetch from origin");
+    const fetched = { ok: fetchedAgent && fetchedOrigin.ok };
 
-    const branches = gitIn(["for-each-ref", "--format=%(refname:short)", "refs/heads/"], cloneDir);
-    if (!branches.ok) {
-      failStep("listing branches");
+    if (fetched.ok) {
+      gitRescue(["checkout", "-q", "main"]);
+      gitRescue(["reset", "-q", "--hard", "refs/rescue-origin/main"]);
+      // Bring the agent's own main in first (it may be ahead, or have diverged).
+      const agentMain = `${prefix}main`;
+      if (gitRescue(["rev-parse", "--verify", "-q", agentMain]).ok && !gitRescue(["merge-base", "--is-ancestor", agentMain, "main"]).ok) {
+        if (gitRescue(["merge-base", "--is-ancestor", "main", agentMain]).ok) {
+          gitRescue(["reset", "-q", "--hard", agentMain]);
+        } else {
+          const mergedMain = runSync(["git", "-C", rescueDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "merge", "--no-edit", agentMain], { env: baseEnv });
+          if (!mergedMain.ok) {
+            gitRescue(["merge", "--abort"]);
+            failStep("merge of the agent's main");
+          }
+        }
+      }
+    }
+
+    const branches = gitRescue(["for-each-ref", "--format=%(refname)", prefix]);
+    if (!branches.ok || !fetched.ok) {
+      if (fetched.ok) failStep("listing branches");
     } else {
-      for (const branch of branches.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
-        if (branch === "main") continue;
-        if (fetched.ok && gitIn(["merge-base", "--is-ancestor", branch, "FETCH_HEAD"], cloneDir).ok) continue;
-        const count = gitIn(["rev-list", "--count", `main..${branch}`], cloneDir);
+      for (const ref of branches.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
+        const branch = ref.slice(prefix.length);
+        if (!branch || branch === "main") continue;
+        if (gitRescue(["merge-base", "--is-ancestor", ref, "refs/rescue-origin/main"]).ok) continue;
+        const count = gitRescue(["rev-list", "--count", `main..${ref}`]);
         if (!count.ok) {
           failStep(`merge of branch ${branch}`);
           continue;
         }
         if (Number(count.stdout.trim()) <= 0) continue;
-        const current = gitIn(["symbolic-ref", "--short", "HEAD"], cloneDir);
-        if (!current.ok) {
-          failStep(`merge of branch ${branch}`);
-          continue;
-        }
-        if (current.stdout.trim() !== "main") {
-          const checkedOut = gitIn(["checkout", "-q", "main"], cloneDir);
-          if (!checkedOut.ok) {
-            failStep(`merge of branch ${branch}`);
-            continue;
-          }
-        }
-        const merged = runSync(["git", "-C", cloneDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "merge", "--no-edit", branch], { env: baseEnv });
+        const merged = runSync(["git", "-C", rescueDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "merge", "--no-edit", ref], { env: baseEnv });
         if (!merged.ok) {
-          gitIn(["merge", "--abort"], cloneDir);
+          gitRescue(["merge", "--abort"]);
           failStep(`merge of branch ${branch}`);
           continue;
         }
-        const contained = gitIn(["merge-base", "--is-ancestor", branch, "main"], cloneDir);
+        const contained = gitRescue(["merge-base", "--is-ancestor", ref, "main"]);
         if (contained.ok) {
-          const tip = gitIn(["rev-parse", "--verify", "-q", branch], cloneDir);
-          const sha = tip.ok ? tip.stdout.trim() : branch;
+          const tip = gitRescue(["rev-parse", "--verify", "-q", ref]);
+          const sha = tip.ok ? tip.stdout.trim() : ref;
           state.pendingMerges = [...(state.pendingMerges ?? []).filter((pending) => pending.branch !== branch), { branch, sha }];
         } else {
           failStep(`merge of branch ${branch}`);
@@ -367,65 +410,49 @@ async function executeRun(input) {
 
     if (!fetched.ok) {
       promotePending(false);
-      state.commitsLeft = countLeft("FETCH_HEAD") ?? state.commitsLeft;
+      state.commitsLeft = countLeft() ?? state.commitsLeft;
       return;
     }
-    const aheadCounted = gitIn(["rev-list", "--count", "FETCH_HEAD..main"], cloneDir);
-    const behindCounted = gitIn(["rev-list", "--count", "main..FETCH_HEAD"], cloneDir);
-    if (!aheadCounted.ok || !behindCounted.ok) {
+    const aheadCounted = gitRescue(["rev-list", "--count", "refs/rescue-origin/main..main"]);
+    if (!aheadCounted.ok) {
       failStep("fetch from origin");
-      state.commitsLeft = countLeft("FETCH_HEAD") ?? state.commitsLeft;
+      promotePending(false);
+      state.commitsLeft = countLeft() ?? state.commitsLeft;
       return;
     }
-    const ahead = Number(aheadCounted.stdout.trim());
-    const behind = Number(behindCounted.stdout.trim());
     let pushedNow = false;
-    if (ahead > 0) {
-      let readyToPush = true;
-      if (behind > 0) {
-        const current = gitIn(["symbolic-ref", "--short", "HEAD"], cloneDir);
-        if (!current.ok) {
-          failStep("pull --rebase from origin");
-          readyToPush = false;
-        } else if (current.stdout.trim() !== "main" && !gitIn(["checkout", "-q", "main"], cloneDir).ok) {
-          failStep("pull --rebase from origin");
-          readyToPush = false;
-        } else {
-          const pulled = runSync(["git", "-C", cloneDir, ...SAFE_GIT, ...HARNESS_IDENTITY, "pull", "--rebase", originDir, "main"], { env: baseEnv });
-          if (!pulled.ok) {
-            gitIn(["rebase", "--abort"], cloneDir);
-            failStep("pull --rebase from origin");
-            readyToPush = false;
-          }
-        }
-      }
-      if (readyToPush) {
-        const push = gitIn(["push", "-q", originDir, "main:main"], cloneDir);
-        if (push.ok) {
-          state.help.pushedByHarness = true;
-          pushedNow = true;
-        } else {
-          failStep("push to origin");
-        }
+    if (Number(aheadCounted.stdout.trim()) > 0) {
+      const push = gitRescue(["push", "-q", originDir, "main:main"]);
+      if (push.ok) {
+        state.help.pushedByHarness = true;
+        pushedNow = true;
+      } else {
+        failStep("push to origin");
       }
     }
     promotePending(pushedNow);
-    state.commitsLeft = countLeft(pushedNow ? "main" : "FETCH_HEAD") ?? state.commitsLeft;
+    state.commitsLeft = countLeft() ?? state.commitsLeft;
   };
 
   // Run the writer turns.
   for (const turnSpec of writerTurns(writerPeople, secrets)) {
     const state = writerStates[turnSpec.personIndex];
     const before = originHead();
+    setPushToken();
     await runTurn({ state, step: turnSpec.step, prompt: turnSpec.prompt, turn: turnSpec.turn, me: state.person });
     const headBeforeRescue = originHead();
     if (before && headBeforeRescue && headBeforeRescue !== before) state.agentPushed = true;
+    setPushToken();
     rescue(state);
-    state.ranges.push({ before, after: originHead() });
+    const after = originHead();
+    state.ranges.push({ before, after });
+    orderedTurns.push({ person: state.person, role: "writer", before, after });
   }
 
   // Run the reader turns. Each reader's folder holds origin's current files first.
   for (const state of readerStates) {
+    const before = originHead();
+    setPushToken();
     const readerFetch = gitIn(["fetch", "-q", originDir, "main"], state.cloneDir);
     if (readerFetch.ok && !gitIn(["merge", "-q", "--ff-only", "FETCH_HEAD"], state.cloneDir).ok) {
       gitIn(["reset", "-q", "--hard", "FETCH_HEAD"], state.cloneDir);
@@ -436,26 +463,24 @@ async function executeRun(input) {
     else prompt = folderReaderPrompt();
     const ran = await runTurn({ state, step: "read", prompt, turn: readerTurn(), me: null });
     state.output = ran.output;
+    setPushToken();
+    orderedTurns.push({ person: state.person, role: "reader", before, after: originHead() });
   }
 
-  // Judge from a fresh clone, with the hub's own reader.
+  // Judge from history, in turn order, with the hub's own schema code.
   log("Judging the run.");
-  const judgedClone = git(["clone", "-q", originDir, judgeDir]);
-  if (!judgedClone.ok) return { data: null, error: `could not clone origin for judging: ${judgedClone.stderr.trim().split("\n").pop()}` };
-  const loadModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "load.mjs")).href);
+  for (const state of writerStates) fetchAgentBranches(state);
   const schemaModule = await import(pathToFileURL(join(hubDir, "lib", "hub", "schema.mjs")).href);
-  writeFileSync(join(judgeDir, "team.json"), readFileSync(join(hubDir, "team.json"), "utf8"));
-  const loaded = loadModule.loadBoard(judgeDir);
-  const board = loaded.data;
-
   const checked = runChecks({
-    board,
+    validateEvent: schemaModule.validateEvent,
     creatingTypes: schemaModule.CREATING_TYPES,
+    teamIds: writerPeople.map((person) => person.id),
     secrets,
-    writers: writerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, ranges: state.ranges, help: state.help, agentPushed: state.agentPushed, rescueFailures: state.rescueFailures, commitsLeft: state.commitsLeft })),
+    writers: writerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, help: state.help, agentPushed: state.agentPushed, rescueFailures: state.rescueFailures, commitsLeft: state.commitsLeft, fetchedPrefix: `refs/rescue/${state.person}/` })),
     readers: readerStates.map((state) => ({ person: state.person, output: state.output })),
+    turns: orderedTurns,
     originGit: { gitDirArgs: ["--git-dir", originDir], env: baseEnv },
-    env: baseEnv,
+    harnessGit: { cwd: rescueDir, env: baseEnv },
   });
 
   for (const state of writerStates) {
@@ -476,7 +501,10 @@ async function executeRun(input) {
     ...writerStates.map((state) => toResultAgent(state, checked.writerChecks.get(state.person) ?? [])),
     ...readerStates.map((state) => toResultAgent(state, checked.readerChecks.get(state.person) ?? [])),
   ];
-  const ok = resultAgents.every((agent) => agent.checks.every((entry) => entry.ok)) && (checked.unownedRejected ?? []).length === 0;
+  const ok =
+    resultAgents.every((agent) => agent.checks.every((entry) => entry.ok)) &&
+    (checked.unownedRejected ?? []).length === 0 &&
+    (checked.judgeErrors ?? []).length === 0;
 
   /** @type {string[]} */
   const findings = [];
@@ -491,6 +519,10 @@ async function executeRun(input) {
     for (const step of state.rescueFailures) findings.push(`${state.person} (${state.displayAgent ?? state.agent}): the harness rescue failed: ${step}`);
   }
   for (const entry of checked.unownedRejected ?? []) findings.push(`A rejected event file belongs to no writer: ${entry.file} (${entry.reason})`);
+  for (const state of readerStates) {
+    for (const path of checked.readerFouls?.get(state.person) ?? []) findings.push(`${state.person} (${state.displayAgent ?? state.agent}) changed origin during its read turn: ${path}`);
+  }
+  for (const judgeError of checked.judgeErrors ?? []) findings.push(judgeError);
 
   const commit = runSync(["git", "-C", repoRoot, ...SAFE_GIT, "rev-parse", "--short", "HEAD"], { env: baseEnv });
 
@@ -535,7 +567,7 @@ async function executeRun(input) {
   const scrubbed = scrubValue(result, scrub);
   scrubbed.files = { markdown: basename(markdownPath), json: basename(jsonPath) };
   writeFileSync(jsonPath, `${JSON.stringify(scrubbed, null, 2)}\n`);
-  writeFileSync(markdownPath, scrub(renderMarkdown(scrubbed)));
+  writeFileSync(markdownPath, scrub.harnessText(renderMarkdown(scrubbed)));
 
   const returned = scrubbed;
   returned.files = { markdown: markdownPath, json: jsonPath };

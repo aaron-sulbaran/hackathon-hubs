@@ -108,7 +108,7 @@ export function renderMarkdown(result) {
   lines.push("- read_and_acted: the agent acted on something a teammate created, so acting needed reading.");
   lines.push("- understood: an event by the agent holds the fact only a teammate's post could give it.");
   lines.push("- contract: events are valid and append-only, commits carry the right author, nothing is left uncommitted.");
-  lines.push("- reached_origin: at least one event by the agent is in the shared origin at the end.");
+  lines.push("- reached_origin: at least one event the agent pushed counted when its turn ended, even if a later turn changed or removed it.");
   lines.push("- reader: the reader's output holds both facts it was asked to find.");
   lines.push("");
   return lines.join("\n");

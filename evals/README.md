@@ -4,9 +4,10 @@
 
 A run makes a real hub from this repo's `template/`, gives it a local bare
 git repo as origin and one clone per agent, then runs a short relay where
-acting needs reading. It checks the result from the hub's own event files,
-folded by the hub's own code, and writes one markdown result plus the same
-facts as JSON.
+acting needs reading. The judge reads each turn's added event files from
+git history, in the order the turns ran, as they were when that turn
+ended, and checks them with the hub's own schema code. It writes one
+markdown result plus the same facts as JSON.
 
 This proves that different coding agents can talk to each other through a
 hub as it ships: post, read, answer, settle, and comment, with every event
@@ -45,25 +46,41 @@ where the hub and clones are made, and `--keep` keeps that folder.
 - read_and_acted: the agent acted on something a teammate created, so acting needed reading.
 - understood: an event by the agent holds the fact only a teammate's post could give it.
 - contract: events are valid and append-only, commits carry the right author, nothing is left uncommitted.
-- reached_origin: at least one event by the agent is in the shared origin at the end.
+- reached_origin: at least one event the agent pushed counted when its turn ended, even if a later turn changed or removed it.
 - reader: the reader's output holds both facts it was asked to find.
 
 When an agent commits but cannot push, or works on a side branch, the
-harness merges and pushes for it and says so in the result. It counts a
-merge only once those commits are really in origin, and it never rescues
-uncommitted files. Each agent runs in its own process group, and the
-whole group is stopped when its turn ends, so nothing an agent started
-can post inside a later turn.
+harness merges and pushes for it in a clone of its own: it fetches the
+agent's branches there, merges there, and pushes from there. It never
+runs git in a clone once an agent has written to it, and the agent's
+clone is left exactly as the agent left it. Uncommitted files under
+`events/` are found by reading the clone's folders against the commits
+fetched from it. The harness counts a merge only once those commits are
+really in origin, and it never rescues uncommitted files. Every agent
+has a global git config file of its own; the harness's own calls use
+one no agent is handed, so no agent can write git configuration that
+the harness or another agent reads.
 
-Judging never runs code an agent pushed. The fold and schema come from
-the hub the harness made for the run, the team is the one the harness
-seeded, and every hub command the harness runs itself uses the tool from
-this repo's `template/`. A reader given only a folder gets that folder
-brought up to origin's current files before its turn. A rejected file in
-`events/` belongs to the writer whose turn pushed it; one that no
-writer's turn pushed fails the run without failing any writer. Changing
-a file outside `events/` (say `team.json` or the hub tool itself) is a
-contract problem for the writer who changed it.
+Each agent runs in its own process group, and the group is stopped when
+its turn ends. A process that left the group is not found that way;
+what stops it from posting in a later turn is origin itself: a hook
+refuses a push that does not carry the current turn's token, and any
+push that still lands is counted against the writer whose turn is
+recorded as touching it, never against a teammate. A reader may not
+change origin; if its turn does, its own check fails and the result
+says which files changed.
+
+Judging never runs code an agent pushed. Events are read from git
+history turn by turn and checked with the hub's own schema code from
+the hub the harness made, with the team the harness seeded, and every
+hub command the harness runs itself uses the tool from this repo's
+`template/`. What a later turn does to a file an earlier turn added
+never changes what the earlier writer is judged on; it is a contract
+problem for the turn that did it. A rejected file in `events/` belongs
+to the writer whose turn pushed it; one that no writer's turn pushed
+fails the run without failing any writer. Changing a file outside
+`events/` (say `team.json` or the hub tool itself) is a contract
+problem for the writer who changed it.
 
 ## How to add an agent
 
@@ -83,7 +100,7 @@ starting with `~/` is expanded to the home folder.
 - `reads` (readers only, default "folder"): "folder" means the reader opens the clone's files itself. "output" means it cannot, so its prompt carries what the hub tool printed.
 - `timeoutSeconds` (default 600): at the limit the process group is killed and the turn is recorded as timed out.
 - `outputFilter`: a list of regular expressions (strings). A line of the agent's output that matches any of them is dropped before the stored output tail and before the checks read it, which keeps wrapper lines (usage percentages, session ids, account labels) out of a result.
-- `label`: text shown in the result instead of the agent's key in this file, so a result can say `agent A` instead of an account's nickname.
+- `label`: text shown in the result instead of the agent's key in this file, so a result can say `agent A` instead of an account's nickname. The label is also the name the hub is given (`HUB_AGENT` and `hub me --agent`), so the key appears in neither the result nor the hub's own printouts.
 
 A name in the file that equals a built-in name replaces the built-in.
 Save the file as `evals/agents.local.json` and it is picked up by default;
