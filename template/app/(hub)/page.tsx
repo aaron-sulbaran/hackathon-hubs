@@ -11,7 +11,7 @@ import { Work } from "@/components/home/Work";
 import { isDesignReview } from "@/lib/web/design-reviews";
 import { getHub } from "@/lib/web/get-hub";
 import { headerLine, homeClock, homeHandbook, homeNeeds, homePeople, homePosts, homeSchedule, leadsToWholeSchedule, WHO_COOKIE, whoFrom, type HomeInput } from "@/lib/web/home";
-import { firstName } from "@/lib/web/people";
+import { nameToPick } from "@/lib/web/people";
 import { finalDeadline, hackingStart } from "@/lib/web/playbook";
 import "./home.css";
 
@@ -53,7 +53,7 @@ export default async function HomePage() {
   const handbook = homeHandbook(pages);
   const line = headerLine(input);
   const beforeTheStart = clock.kind === "before";
-  const team = board.people.map((person) => ({ id: person.id, name: firstName(person.name), focus: person.focus ?? null }));
+  const team = board.people.map((person) => ({ id: person.id, name: nameToPick(person, board.people), focus: person.focus ?? null }));
 
   return (
     <div className="hub flat">

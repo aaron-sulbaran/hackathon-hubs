@@ -126,8 +126,8 @@
 html:has(.hub.connect) { background: #FFE600; }
 /* The home page leaves room under it for its tab bar on a phone. There is none here, and the first step fits the screen exactly. */
 @media (max-width: 760px) { .hub.connect { padding-bottom: 0; } }
-/* The width the design names above. The home page sets the font's width axis itself, which beats font-stretch. */
-.hub.connect h1 { font-variation-settings: "wdth" 116; }
+/* The page moves the focus to the title when the key it was on goes away. Nothing can be pressed there, so it wears no frame. */
+.hub.connect #title:focus { outline: none; }
 /* The app's reset takes the line from under every link; the design counts on it. */
 .hub.connect .fine a { text-decoration: underline; }
 /* Without a script nobody can be chosen: "As Grace" stays as words that do not open, as on the home page. */

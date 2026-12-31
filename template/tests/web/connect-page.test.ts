@@ -93,6 +93,15 @@ describe("the connect screen's styles", () => {
   });
 });
 
+describe("the ground behind the page", () => {
+  it("is the look's own, in the two places that cannot read the look's variable", () => {
+    const ground = /--ground: (#[0-9A-F]{6});/.exec(read("app/look.css"))?.[1];
+    expect(ground).toBeDefined();
+    expect(read(PAGE)).toContain(`themeColor: "${ground}"`);
+    expect(read(STYLES)).toContain(`html:has(.hub.connect) { background: ${ground}; }`);
+  });
+});
+
 describe("the connect screen's markup", () => {
   it("is a page of the hub, behind the same unlock check, built on the server from its data", () => {
     expect(exists(PAGE)).toBe(true);
@@ -115,13 +124,15 @@ describe("the connect screen's markup", () => {
     const source = pageSource();
     expect(source).toMatch(/className=["'{][^>]*\btop\b/);
     expect(source).toMatch(/className=["'{][^>]*\bwho-us\b/);
-    // The mark, drawn in place so the look can color it.
+    // The mark, drawn in place so the look can color it, in the one file that holds the mark everywhere.
+    expect(source).toMatch(/<MarkOnGround \/>/);
+    const mark = read("components/home/Mark.tsx");
     for (const shape of [
       'viewBox="0 0 64 64"',
       "M11 5.5h42a3 3 0 0 1 3 3v35a3 3 0 0 1-3 3h-42a3 3 0 0 1-3-3v-35a3 3 0 0 1 3-3zM4 49.5h56a3 3 0 0 1 3 3v2.5a3 3 0 0 1-3 3h-56a3 3 0 0 1-3-3v-2.5a3 3 0 0 1 3-3z",
       "M20.2 12h5.4v15.5h-5.4zM38.4 15.3h5.4v12.2h-5.4zM27.2 32h9.6v4a4.8 4.8 0 0 1-9.6 0z",
     ]) {
-      expect(source).toContain(shape);
+      expect(mark).toContain(shape);
     }
   });
 

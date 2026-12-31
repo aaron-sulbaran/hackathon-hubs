@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { APP_ROOT } from "@/lib/web/base-path";
 import { COPIED_COOKIE, type ConnectPart, type ConnectStep, type ConnectView } from "@/lib/web/connect";
@@ -16,6 +16,8 @@ import { Top } from "./Top";
 // arrives nothing happens here: the next fresh render brings the last step.
 
 const COPIED_FOR_SECONDS = 24 * 60 * 60;
+/** How long the key that copies again says so. */
+const SAYS_SO_FOR_MS = 2000;
 /** The widest screen on which the scene sits in the gap between the title and the words. */
 const PHONE = "(max-width: 760px)";
 
@@ -72,6 +74,14 @@ function Parts({ parts }: { parts: ConnectPart[] }) {
   });
 }
 
+function Fine({ lines }: { lines: ConnectPart[][] }) {
+  return lines.map((parts, index) => (
+    <p key={index} className={index === 0 ? "trouble" : undefined}>
+      <Parts parts={parts} />
+    </p>
+  ));
+}
+
 function DoneStep({ connected }: { connected: NonNullable<ConnectView["connected"]> }) {
   const { big, slip, open, team } = connected;
   const [teamCopy, setTeamCopy] = useState<"none" | "copied" | "refused">("none");
@@ -118,6 +128,21 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   const [refusedLine, setRefusedLine] = useState<string | null>(null);
   // The saved value of the last copy. Until a fresh render brings a newer one, the server's words are older than that copy.
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  const [saysCopiedAgain, setSaysCopiedAgain] = useState(false);
+  const words = useRef<HTMLDivElement>(null);
+  const wasInTheWords = useRef(false);
+
+  useEffect(() => {
+    if (!saysCopiedAgain) return;
+    const timer = window.setTimeout(() => setSaysCopiedAgain(false), SAYS_SO_FOR_MS);
+    return () => window.clearTimeout(timer);
+  }, [saysCopiedAgain]);
+
+  // The agent's post takes the box and its keys off the page. A focus that was on one of them would be lost, so it goes to the title.
+  useLayoutEffect(() => {
+    if (view.step === "connected" && wasInTheWords.current && document.activeElement === document.body) title.current?.focus();
+    wasInTheWords.current = false;
+  }, [view.step]);
 
   const { start, waiting, connected } = view;
   const wasCopied = view.line !== null && copiedLine === view.line;
@@ -154,7 +179,9 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
   };
 
   const copyAgain = async () => {
-    if (await copyTheLine()) router.refresh();
+    if (!(await copyTheLine())) return;
+    setSaysCopiedAgain(true);
+    router.refresh();
   };
 
   return (
@@ -174,7 +201,16 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
           </noscript>
         )}
         <div className="hole" aria-hidden="true" ref={hole}></div>
-        <div className="words" id="words">
+        <div
+          className="words"
+          id="words"
+          ref={words}
+          onFocus={() => (wasInTheWords.current = true)}
+          onBlur={(event) => {
+            // With nothing named, the focused key itself went away or the window did: neither is a choice to leave.
+            if (event.relatedTarget && !words.current?.contains(event.relatedTarget)) wasInTheWords.current = false;
+          }}
+        >
           {connected === null && view.line !== null && start !== null && (
             <section className="step start-step">
               <div className="line">
@@ -212,8 +248,11 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
                 </>
               )}
               <button className="plain" id="again" type="button" ref={againKey} onClick={() => void copyAgain()}>
-                {waiting.again}
+                {saysCopiedAgain ? waiting.againDone : waiting.again}
               </button>
+              <span className="sr" role="status">
+                {saysCopiedAgain && waiting.againDone}
+              </span>
             </section>
           )}
           {connected !== null && <DoneStep key={view.who} connected={connected} />}
@@ -238,6 +277,9 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
                 </div>
                 <p>{view.plain.paste}</p>
               </section>
+              <div className="fine">
+                <Fine lines={view.plain.fine} />
+              </div>
             </noscript>
           )}
           {view.missing !== null && (
@@ -250,11 +292,7 @@ export function ConnectScreen({ view, eventName, children }: { view: ConnectView
           )}
         </div>
         <div className="fine" id="fine">
-          {view.fine.map((parts, index) => (
-            <p key={index} className={index === 0 ? "trouble" : undefined}>
-              <Parts parts={parts} />
-            </p>
-          ))}
+          <Fine lines={view.fine} />
         </div>
       </main>
     </div>

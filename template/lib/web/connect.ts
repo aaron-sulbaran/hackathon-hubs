@@ -1,7 +1,7 @@
 import { agentLine, message } from "@/lib/hub/message.mjs";
 import { SETUP_AGENT } from "@/lib/hub/schema.mjs";
 import { cableAt, homePosts, type Cable } from "./home";
-import { firstName } from "./people";
+import { firstName, nameToPick } from "./people";
 import { personState } from "./person-state";
 import type { Board, Person } from "./types";
 
@@ -18,7 +18,7 @@ export type ConnectStep = "start" | "waiting" | "connected";
 /**
  * Which page it is. "person": for the person chosen on this device. The other three stand where
  * that cannot be: nobody is chosen ("who"), the hub does not know its repo ("norepo"), or the hub
- * cannot be read just now ("unreadable"). With no repo it is "norepo", whatever else is the case.
+ * cannot be read just now ("unreadable"). With no repo it is "norepo", unless this person is connected already.
  */
 export type ConnectKind = "person" | "who" | "norepo" | "unreadable";
 
@@ -77,11 +77,12 @@ export interface ConnectView {
   /** The box's key, the sentence under the box, and that sentence once the line is copied and the step stays. Null where there is no box. */
   start: { key: string; paste: string; copied: string } | null;
   /**
-   * After Copy was pressed; for a person it is there from the start, so the page can change step without asking the server.
+   * After Copy was pressed; for a person who is not connected it is there from the start, so the page can change step without asking the server.
    * `said` stands under `big`: that the line is copied, or after ten minutes that nothing came.
+   * `againDone` is what the key `again` says for two seconds after it copied.
    * `open` is the dark key to the hub on a board that cannot see the post.
    */
-  waiting: { big: string; said: string; lines: string[]; again: string; open: string | null } | null;
+  waiting: { big: string; said: string; lines: string[]; again: string; againDone: string; open: string | null } | null;
   /**
    * Once their agent's first event arrived, else null. `big` is null on a team of one.
    * `team` is there while nobody else is connected: its key, the message it copies, and what stands under the key afterwards.
@@ -99,7 +100,7 @@ export interface ConnectView {
   /** Only for "norepo": what stands in place of the box. */
   missing: { big: string; how: ConnectPart[] } | null;
   /** Only for "who": what the page shows in its place when no script runs, since the names cannot be pressed then. */
-  plain: { title: string; line: string; paste: string } | null;
+  plain: { title: string; line: string; paste: string; fine: ConnectPart[][] } | null;
 }
 
 const LATE_AFTER_MS = 10 * 60_000;
@@ -129,7 +130,7 @@ function firstPostSlip(input: ConnectInput, id: string): { at: string; by: strin
   return post ? { at: post.at, by: post.by, text: post.text } : null;
 }
 
-function connectedPart(input: ConnectInput, person: Person, repo: string): NonNullable<ConnectView["connected"]> {
+function connectedPart(input: ConnectInput, person: Person, repo: string | null): NonNullable<ConnectView["connected"]> {
   const { board, nowMs, event, slug } = input;
   const slip = firstPostSlip(input, person.id);
   const others = board.people.filter((candidate) => candidate.id !== person.id);
@@ -137,14 +138,15 @@ function connectedPart(input: ConnectInput, person: Person, repo: string): NonNu
 
   const alreadyIn = others.filter((candidate) => personState(board, candidate.id, nowMs).state !== "none");
   if (alreadyIn.length > 0) {
-    return { big: `${listed(alreadyIn.map((candidate) => firstName(candidate.name)))} can see it too.`, slip, open: OPEN_HUB, team: null };
+    return { big: `${listed(alreadyIn.map((candidate) => nameToPick(candidate, board.people)))} can see it too.`, slip, open: OPEN_HUB, team: null };
   }
 
   return {
-    big: `${listed(others.map((candidate) => firstName(candidate.name)))} ${others.length === 1 ? "is" : "are"} next.`,
+    big: `${listed(others.map((candidate) => nameToPick(candidate, board.people)))} ${others.length === 1 ? "is" : "are"} next.`,
     slip,
     open: OPEN_HUB,
-    team: {
+    // The message names the repo, so there is none without it.
+    team: repo === null ? null : {
       key: "Copy the message for your team",
       // For everybody, so it names nobody and carries no unlock link.
       message: message({ event, repo, slug }),
@@ -167,7 +169,7 @@ function fineLines(repo: string, hasNoInvite: boolean): ConnectPart[][] {
 /** The connect screen for whoever is on this device. There is always a page to show; `kind` says which. */
 export function connectView(input: ConnectInput): ConnectView {
   const { board, nowMs, who, repo, slug, owner, seesPosts, readable } = input;
-  // A hub that cannot be read has no team, so nobody on it is known.
+  // A hub that cannot be read has no team. A team file that is empty or broken comes to the same: there is nobody to choose.
   const team = readable ? board.people : [];
   const index = team.findIndex((candidate) => candidate.id === who);
   const person = team[index];
@@ -177,9 +179,9 @@ export function connectView(input: ConnectInput): ConnectView {
     kind: "who",
     step: "start",
     title: CONNECT_TITLE,
-    as: name === null ? null : `As ${name}`,
+    as: person ? `As ${nameToPick(person, team)}` : null,
     who: person?.id ?? null,
-    people: team.map((member) => ({ id: member.id, name: firstName(member.name), focus: member.focus || null })),
+    people: team.map((member) => ({ id: member.id, name: nameToPick(member, team), focus: member.focus || null })),
     name,
     cable: person ? (cableAt(index) ?? "chalk") : "chalk",
     line: null,
@@ -193,6 +195,11 @@ export function connectView(input: ConnectInput): ConnectView {
     plain: null,
   };
 
+  // Their agent has posted: that is a fact, whatever else is the case, and there is nothing left to copy.
+  if (person && personState(board, person.id, nowMs).state !== "none") {
+    return { ...nobodysPage, kind: "person", step: "connected", title: "You’re connected.", connected: connectedPart(input, person, repo) };
+  }
+
   if (repo === null) {
     return {
       ...nobodysPage,
@@ -204,7 +211,7 @@ export function connectView(input: ConnectInput): ConnectView {
     };
   }
 
-  if (!readable) {
+  if (team.length === 0) {
     return {
       ...nobodysPage,
       kind: "unreadable",
@@ -215,10 +222,9 @@ export function connectView(input: ConnectInput): ConnectView {
   }
 
   if (!person) {
-    return { ...nobodysPage, title: "Who are you?", plain: { title: CONNECT_TITLE, line: agentLine({ repo, slug }), paste: PASTE_AND_ASKS } };
+    return { ...nobodysPage, title: "Who are you?", plain: { title: CONNECT_TITLE, line: agentLine({ repo, slug }), paste: PASTE_AND_ASKS, fine: fineLines(repo, false) } };
   }
 
-  const connected = personState(board, person.id, nowMs).state !== "none";
   const pressedMs = copiedAt(input.copied, person.id, nowMs);
   // A board that cannot see the post cannot know that nothing came.
   const nothingCame = seesPosts && pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS;
@@ -226,8 +232,8 @@ export function connectView(input: ConnectInput): ConnectView {
   return {
     ...nobodysPage,
     kind: "person",
-    step: connected ? "connected" : pressedMs !== null ? "waiting" : "start",
-    title: connected ? "You’re connected." : `Hi ${name}. Connect your agent.`,
+    step: pressedMs !== null ? "waiting" : "start",
+    title: `Hi ${name}. Connect your agent.`,
     line: agentLine({ repo, slug, id: person.id }),
     copied: copiedValue(person.id, nowMs),
     start: { key: COPY_KEY, paste: PASTE, copied: copiedSentence(PASTE) },
@@ -236,10 +242,10 @@ export function connectView(input: ConnectInput): ConnectView {
       said: nothingCame ? LATE : copiedSentence(PASTE),
       lines: ["Clones the hub", "Checks your computer", seesPosts ? "Posts that it is here, shown within a minute" : "Posts that it is here"],
       again: "Copy the line again",
+      againDone: "Copied again",
       open: seesPosts ? null : OPEN_HUB,
     },
-    connected: connected ? connectedPart(input, person, repo) : null,
-    fine: connected ? [] : fineLines(repo, person.id === owner),
+    fine: fineLines(repo, person.id === owner),
   };
 }
 

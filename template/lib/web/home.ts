@@ -1,7 +1,7 @@
 import { clip, oneLine, SETUP_AGENT, TEXT_MAX, TITLE_MAX } from "@/lib/hub/schema.mjs";
 import { refTitle } from "./feed";
 import { dayKey, formatStamp, formatTime } from "./format";
-import { firstName } from "./people";
+import { firstName, nameToPick } from "./people";
 import { personStates, type PersonStateName } from "./person-state";
 import { finalDeadline, upcoming, type AgendaEntry } from "./playbook";
 import { latestPulses, overlapsOf, type Overlap, type Pulse } from "./pulses";
@@ -878,7 +878,7 @@ export const CONFIG_MISTAKE = "hub.config.json has a mistake in it.";
 /** The second line of the header: who the page is built for. */
 export function headerLine(input: HomeInput): string {
   const person = input.who === null ? undefined : input.board.people.find((candidate) => candidate.id === input.who);
-  return person ? `As ${firstName(person.name)}` : "Who are you?";
+  return person ? `As ${nameToPick(person, input.board.people)}` : "Who are you?";
 }
 
 /** The tool an agent runs in, as people write it; anything not on the short list as posted. */

@@ -3,6 +3,7 @@ import { foldEvents } from "@/lib/hub/fold.mjs";
 import { agentLine, message } from "@/lib/hub/message.mjs";
 import { makeEvent } from "@/lib/hub/schema.mjs";
 import { connectView, COPIED_COOKIE, copiedAt, copiedValue, flagNameSize, flagWidth, isConnectPath, type ConnectInput } from "@/lib/web/connect";
+import { nameToPick } from "@/lib/web/people";
 import type { Board, HubEvent } from "@/lib/web/types";
 import { config, homeMoment, SAMPLE_REPO, team } from "../fixtures/home-states.mjs";
 
@@ -114,7 +115,7 @@ describe("waiting", () => {
   it("begins when Copy was pressed on this device, says the line is copied, and names the three things an agent does", () => {
     const view = connectView(pressed(at("empty"), 2));
     expect(view).toMatchObject({ step: "waiting", title: "Hi Grace. Connect your agent.", connected: null });
-    expect(view?.waiting).toEqual({ big: "Waiting for your agent.", said: COPIED, lines: ["Clones the hub", "Checks your computer", "Posts that it is here, shown within a minute"], again: "Copy the line again", open: null });
+    expect(view?.waiting).toEqual({ big: "Waiting for your agent.", said: COPIED, lines: ["Clones the hub", "Checks your computer", "Posts that it is here, shown within a minute"], again: "Copy the line again", againDone: "Copied again", open: null });
     // It is still true after a reload, so it still stands there.
     for (const minutes of [0, 1, 5, 9]) expect(connectView(pressed(at("empty"), minutes))?.waiting?.said).toBe(COPIED);
     expect(view?.start?.copied).toBe(COPIED);
@@ -157,7 +158,7 @@ describe("waiting", () => {
   it("says something else on a board that cannot see the post, promises nothing about when, and offers the hub", () => {
     const blind = connectView(pressed(at("empty", { seesPosts: false }), 2));
     expect(blind).toMatchObject({ step: "waiting", title: "Hi Grace. Connect your agent." });
-    expect(blind?.waiting).toEqual({ big: "Your agent tells you when it is done.", said: COPIED, lines: ["Clones the hub", "Checks your computer", "Posts that it is here"], again: "Copy the line again", open: "Open the hub" });
+    expect(blind?.waiting).toEqual({ big: "Your agent tells you when it is done.", said: COPIED, lines: ["Clones the hub", "Checks your computer", "Posts that it is here"], again: "Copy the line again", againDone: "Copied again", open: "Open the hub" });
     expect(JSON.stringify(blind)).not.toContain("Waiting for your agent.");
     expect(JSON.stringify(blind)).not.toContain("within a minute");
     // Such a board never says that nothing came: it could not know.
@@ -334,7 +335,7 @@ describe("nobody is chosen on this device", () => {
   });
 
   it("has, for a browser that runs no script, the line that names nobody: their agent asks then", () => {
-    expect(connectView(at("empty", { who: null }))?.plain).toEqual({ title: "Connect your agent.", line: NAMELESS_LINE, paste: `${PASTE} ${ASKS}` });
+    expect(connectView(at("empty", { who: null }))?.plain).toEqual({ title: "Connect your agent.", line: NAMELESS_LINE, paste: `${PASTE} ${ASKS}`, fine: [INVITE, CLOUD] });
     expect(connectView(at("empty", { who: null }))?.plain?.line).toBe(agentLine(HUB));
     expect(connectView(at("empty"))?.plain).toBeNull();
   });
@@ -352,6 +353,14 @@ describe("the hub does not know its repo", () => {
     expect(JSON.stringify(view)).not.toContain("github.com");
   });
 
+  it("is not that page for somebody whose agent has posted: that is a fact and needs no repo", () => {
+    const view = connectView(at("connecting", { repo: null }));
+    expect(view).toMatchObject({ kind: "person", step: "connected", title: "You\u2019re connected.", missing: null, fine: [] });
+    // The team's message names the repo, so there is no key for it.
+    expect(view?.connected).toMatchObject({ slip: { text: "Connected, on Claude Code." }, open: "Open the hub", team: null });
+    expect(JSON.stringify(view)).not.toContain("github.com/null");
+  });
+
   it("is that page whatever else is the case: Copy pressed, nobody chosen, the hub unreadable", () => {
     expect(connectView(pressed(at("empty", { repo: null }), 2))).toMatchObject({ kind: "norepo", step: "start", title: "Connect your agent.", line: null });
     expect(connectView(at("empty", { repo: null, who: null }))).toMatchObject({ kind: "norepo", title: "Connect your agent.", as: null, name: null, cable: "chalk", line: null, plain: null, missing: { big: "This hub doesn\u2019t know its GitHub repo yet." } });
@@ -360,10 +369,35 @@ describe("the hub does not know its repo", () => {
   });
 });
 
+describe("two people with the same first name", () => {
+  const [ada, grace, linus] = team.people;
+  const people = [{ ...ada, name: "Ada Byron" }, { ...grace, name: "Ada King" }, linus];
+  const input = (who: string | null) => ({ ...at("empty", { who }), board: fold([], at("empty").nowMs, { people }) });
+
+  it("are told apart in the list, the header and a sentence that names them both, and greeted by their first name", () => {
+    expect(connectView(input(null))?.people.map((person) => person.name)).toEqual(["Ada Byron", "Ada King", "Linus"]);
+    expect(connectView(input("grace"))).toMatchObject({ as: "As Ada King", title: "Hi Ada. Connect your agent.", name: "Ada" });
+    expect(connectView(input("linus"))?.as).toBe("As Linus");
+    // Also where they stand side by side: never "Ada and Ada are next."
+    const connecting = at("connecting");
+    const board = fold(homeMoment("connecting").events as HubEvent[], connecting.nowMs, { people: [people[0], grace, { ...linus, name: "Ada King" }] });
+    expect(connectView({ ...connecting, board })?.connected?.big).toBe("Ada Byron and Ada King are next.");
+  });
+
+  it("have their id behind the name when the whole name is the same", () => {
+    const same = [{ id: "ada", name: "Ada Byron" }, { id: "grace", name: "Ada Byron" }];
+    expect(same.map((person) => nameToPick(person, same))).toEqual(["Ada Byron, ada", "Ada Byron, grace"]);
+  });
+});
+
 describe("the hub cannot be read", () => {
   const nowMs = Date.parse("2027-01-15T19:12:00-05:00");
   /** The board as it is then: no team, no posts. The device may still hold a name and a press from before. */
   const unreadable = (over: Partial<ConnectInput> = {}): ConnectInput => ({ ...at("empty", { who: null, readable: false, ...over }), nowMs, board: fold([], nowMs, { people: [] }) });
+
+  it("is the same as a hub with nobody in its team file: there is no name to choose", () => {
+    expect(connectView({ ...unreadable(), readable: true })).toEqual(connectView(unreadable()));
+  });
 
   it("still gives the line, the one that names nobody, and says their agent will ask", () => {
     const view = connectView(unreadable());
