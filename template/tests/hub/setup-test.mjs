@@ -1114,6 +1114,29 @@ test("an origin that is not on GitHub is named by its address, without the crede
   }
   assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment", "a password with a slash and a question mark", "the short form with such a password"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
 
+  // On the helper itself: nothing that stands before the last "@" reaches the result, whatever follows it. A
+  // password can hold any character, so no shape of what comes after it is trusted.
+  const secretParts = ["deploy-bot", "not-a-real-password-0001"];
+  const oddForms = [
+    "https://deploy-bot:not-a-real-password-0001@bad host/team/hub.git",
+    "https://deploy-bot:not-a-real-password-0001@/team/hub.git",
+    "https://deploy-bot:not-a-real-password-0001@:443/team/hub.git",
+    "https://deploy-bot:not-a-real-password-0001@?x=1",
+    "deploy-bot:not-a-real-password-0001@example.com?x=1",
+    "//deploy-bot:not-a-real-password-0001@example.com/team/hub.git",
+    // Read as a URL, this one has the host "deploy-bot" and the port 8080, and the password is in its path.
+    "https://deploy-bot:8080/not-a-real-password-0001@example.com/team/hub.git",
+  ];
+  assert.deepEqual(
+    oddForms.map((form) => ({ form, shown: setupPure.addressWithoutCredentials(form) })).filter(({ shown }) => secretParts.some((part) => shown.includes(part))),
+    [],
+  );
+  // And the ordinary ones come out as before.
+  assert.deepEqual(
+    ["git@github.com:ada/hub.git", "https://github.com/ada/hub.git", "ssh://git@example.com:22/team/hub.git", "https://deploy-bot:not-a-real-password-0001@example.com/team/hub.git?x=1#y"].map((address) => setupPure.addressWithoutCredentials(address)),
+    ["github.com:ada/hub.git", "https://github.com/ada/hub.git", "ssh://example.com:22/team/hub.git", "https://example.com/team/hub.git"],
+  );
+
   // A folder on this machine holds no credentials, whatever stands in its name: the path is shown whole.
   const pathWithAnAt = join(box.root, "team@work", "hub.git");
   spawnSync("git", ["remote", "set-url", "origin", pathWithAnAt], { cwd: box.hubDir, env: box.env });
@@ -1563,6 +1586,15 @@ test("a failed key write is retried with the same key on the next run", async (t
   const deployAt = duringTokens.indexOf("deploy --prod --yes");
   assert.ok(deployAt < 0 || (keyAt >= 0 && keyAt < deployAt), `a --tokens run deployed the board while its new key was still waiting: ${JSON.stringify(duringTokens)}\n${tokens.stdout}\n${tokens.stderr}`);
   if (keyAt >= 0) assert.equal(envAdds(calls(box).slice(tokensFrom), "HUB_KEY")[0].stdin, waiting);
+  // The run stops with one sentence, word for word, and nothing under it; its dry run says the same and lists nothing.
+  const KEY_NOT_ON_VERCEL = "The new unlock key is not on Vercel yet. Run ./hub setup first, then ./hub setup --tokens.";
+  assert.equal(tokens.code, 1, `${tokens.stdout}\n${tokens.stderr}`);
+  assert.ok(tokens.stderr.includes(`Setup stopped: ${KEY_NOT_ON_VERCEL}\n`), tokens.stderr);
+  assert.ok(!`${tokens.stdout}\n${tokens.stderr}`.includes("Fix that and run"), tokens.stderr);
+  const dryTokens = await runSetup(box, ["--tokens", "--yes", "--dry-run"], { HUB_TOKEN: "github_pat_ONE_example_value_0001" });
+  assert.equal(dryTokens.code, 0, dryTokens.stderr);
+  assert.ok(dryTokens.stdout.includes(`The real run would stop:\n  ${KEY_NOT_ON_VERCEL}`), dryTokens.stdout);
+  assert.equal(accountListOf(dryTokens.stdout), "");
 });
 
 test("an existing Vercel project is reused only when named, and then gets a new key", async (t) => {
@@ -1981,6 +2013,9 @@ test("--tokens --yes without the token in the environment stops and names the va
   assert.deepEqual(accountCalls(calls(box).slice(from)).map((call) => call.args.slice(0, 3).join(" ")), [], `--tokens --new-key went ahead, and made no new key:\n${said}`);
   assert.equal(mixed.code, 1, said);
   assert.ok(said.includes("--tokens") && said.includes("--new-key"), said);
+  // The sentence, word for word, and nothing under it: there is nothing to fix, only two runs to make.
+  assert.ok(mixed.stderr.includes("Setup stopped: --tokens and --new-key cannot run together. Run ./hub setup --new-key first, then ./hub setup --tokens.\n"), said);
+  assert.ok(!said.includes("Fix that and run"), said);
 });
 
 test("--separate-tokens reads a read token and a write token", async (t) => {
