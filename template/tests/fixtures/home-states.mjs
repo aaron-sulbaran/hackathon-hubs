@@ -8,7 +8,8 @@
 // Moments: empty, connecting, blocked, last-hours, submitted, closed, full.
 // The team, the dates and the pages come from tests/fixtures/demo-hub; only the events differ.
 // "full" is for looking at, not for the data tests: six people, long names and tasks, a path
-// of 60 characters, and four rows that need Ada. It brings its own team of six.
+// of 60 characters, and five rows that need Ada, one more than the list shows at first.
+// It brings its own team of six.
 // Plain Node, built-ins and lib/hub only.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -83,7 +84,7 @@ const fullTeam = {
   ],
 };
 
-/** Sunday, 2:14 AM, with three more people: a second block, a proposed decision, long words everywhere. */
+/** Sunday, 2:14 AM, with three more people: a second block, a question for Ada, a proposed decision, long words everywhere. */
 function fullEvents(post) {
   post(at('16', '22:10'), 'maximiliana', 'agent', 'item.add', 'Record the backup demo video and upload it where the judges can open it without an account', { agent: 'codex', ref: 't-video', data: { why: 'the wifi in the hall drops' } });
   post(at('16', '22:11'), 'bartholomew', 'agent', 'item.add', 'Open the map on the visitor’s own position, and fall back to the city center when they say no', { agent: 'gemini', ref: 't-mapp', data: { why: 'the demo starts on the map' } });
@@ -93,6 +94,8 @@ function fullEvents(post) {
   post(at(SUN, '01:20'), 'wilhelmina', 'agent', 'item.claim', 'Rank the search results by distance first and by opening hours second', { ref: 't-rank' });
   post(at(SUN, '01:50'), 'bartholomew', 'agent', 'item.block', 'Open the map on the visitor’s own position, and fall back to the city center when they say no', { agent: 'gemini', ref: 't-mapp', text: 'Needs someone to decide whether the map may ask for the visitor’s position before the first search', data: { needs: 'team' } });
   post(at(SUN, '01:55'), 'wilhelmina', 'agent', 'decision.propose', 'Show the nearest open store first, and leave the price filter for after the demo', { ref: 'd-near', data: { why: 'The price data is only complete for a third of the stores.' } });
+  // The fifth row for Ada: with it the list of needs is one longer than it shows, and "Show all 5" appears.
+  post(at(SUN, '02:01'), 'maximiliana', 'agent', 'question.ask', 'Which store should the demo video open on, the one nearest the hall or the one with the most photos?', { agent: 'codex', ref: 'q-store', data: { for: 'ada' } });
   post(at(SUN, '02:07'), 'maximiliana', 'agent', 'pulse', 'pulse', { agent: 'codex', data: { repo: PROJECT_REPO, branch: 'maximiliana/backup-demo-video-and-upload', files: ['docs/demo-script.md', LONG_PATH, 'public/demo/backup.mp4', 'scripts/upload-demo.mjs', 'scripts/record-demo.mjs'], item: 't-video' } });
   post(at(SUN, '02:08'), 'wilhelmina', 'agent', 'pulse', 'pulse', { data: { repo: PROJECT_REPO, branch: 'wilhelmina/rank-by-distance-then-hours', files: [LONG_PATH, 'lib/search/rank.ts'], item: 't-rank' } });
   post(at(SUN, '02:11'), 'bartholomew', 'agent', 'pulse', 'pulse', { agent: 'gemini', data: { repo: PROJECT_REPO, branch: 'bartholomew/map-position', files: ['components/map.tsx'], item: 't-mapp' } });
