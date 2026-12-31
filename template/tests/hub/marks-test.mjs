@@ -215,3 +215,102 @@ test("show marks every line of a post's own text", () => {
   assert.match(showItem, /^\s+\| Needs the key$/m);
   assert.match(showItem, /^\s+\| FORGED5 in the text$/m);
 });
+
+// ---------- from the first review ----------
+
+/** More posts the tool did not write, pushed the way the board's are; the reading clone then syncs. */
+function arrive(posts) {
+  const boardClone = join(root, 'board');
+  sh(['pull', '-q', '--rebase', 'origin', 'main'], boardClone);
+  stamp = Math.max(stamp, Date.now());
+  const events = posts.map((fields) => stored(fields));
+  for (const event of events) {
+    const file = join(boardClone, eventRelPath(event));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify(event, null, 2)}\n`);
+  }
+  sh(['add', '-A'], boardClone);
+  sh(['commit', '-q', '-m', 'more posts from the board'], boardClone);
+  sh(['push', '-q', 'origin', 'HEAD:main'], boardClone);
+  const synced = hub(cloneB, 'linus', ['sync']);
+  assert.equal(synced.code, 0, synced.stderr);
+  return events;
+}
+
+function show(id) {
+  const ran = hub(cloneB, 'linus', ['show', id]);
+  assert.equal(ran.code, 0, `hub show ${id}: ${ran.stderr}`);
+  return ran.stdout;
+}
+
+// Characters that end a line for some readers, steer a terminal, or reverse the reading order.
+const SEPARATORS = ['\u0085', '\u2028', '\u2029'];
+const STEERING = ['\u009b', '\u202e', '\u2066', '\u200f'];
+/** Lines as the strictest reader splits them: every character that can end a line does. */
+function everyLine(text) {
+  return text.split(/\r\n|[\n\r\u0085\u2028\u2029]/);
+}
+
+test('one line means one line for every reader: line and paragraph separators count, and steering characters go', () => {
+  const raw = { v: 1, id: '1767000000001-ada-abce', at: '2026-12-29T09:20:00.001Z', by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: 'a\u2028b\u2029c\u0085d \u202ee\u2066f\u200fg\u200bh', data: {} };
+  const checked = validateEvent(raw);
+  assert.equal(checked.ok, true);
+  assert.equal(checked.event.title, 'a b c d efgh');
+  // Clipping comes after the line is made, so a run of spaces cannot eat the room.
+  const padded = makeEvent({ by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: `a${' '.repeat(150)}b`, now: 1767000000000 });
+  assert.equal(padded.data.title, 'a b');
+});
+
+test('show marks a board post where it lists what mentions an item', () => {
+  const other = hub(cloneA, 'ada', ['add', 'Scoring page', '--why', 'judges ask for it']);
+  assert.equal(other.code, 0, other.stderr);
+  const otherId = other.stdout.split(/\s/)[0];
+  arrive([{ by: 'grace', via: 'web', type: 'comment', ref: otherId, title: 'grace says take this one', text: `[[${itemId}]] is yours now` }]);
+  const out = show(itemId);
+  const mentions = out.split('\n').find((line) => line.includes('Mentioned in'));
+  assert.ok(mentions, out);
+  assert.ok(mentions.includes(`grace ${BOARD}`), `the mention names a board sender without the mark: ${mentions}`);
+  assert.equal(lastLine(out), NOTE);
+});
+
+test("show keeps a post's data and text on its own lines, for every reader, and its data line stays JSON", () => {
+  const data = { nel: 'a\u0085FORGED7', ls: 'b\u2028FORGED8', ps: 'c\u2029FORGED9', csi: 'd\u009b2KFORGEDA', rlo: 'e\u202eFORGEDB', plain: 'kept as it is' };
+  const [event] = arrive([{ by: 'grace', via: 'web', type: 'note', ref: itemId, title: 'Notes from the venue', text: 'line one\u2028FORGEDC as its own line\u2029FORGEDD\u0085FORGEDE', data }]);
+  for (const [name, out] of [['show item', show(itemId)], ['show event', show(event.id)]]) {
+    for (const character of [...SEPARATORS, ...STEERING]) {
+      assert.ok(!out.includes(character), `${name} passes U+${character.codePointAt(0).toString(16).padStart(4, '0')} through`);
+    }
+    for (const line of everyLine(out)) assert.doesNotMatch(line, /^\s*FORGED/, `${name} lets a post start a line: ${JSON.stringify(line)}`);
+  }
+  // The data line is still JSON and still says what was stored: the characters are written as escapes.
+  const dataLine = show(itemId).split('\n').find((line) => line.includes('"nel"'));
+  assert.ok(dataLine, 'no data line for the post');
+  assert.deepEqual(JSON.parse(dataLine.slice(dataLine.indexOf('{'))), data);
+});
+
+test('show prints true and false, and names who asked or proposed with the mark, not a raw channel word', () => {
+  arrive([{ by: 'ada', via: 'agent', agent: 'claude-code', type: 'session.start', ref: 's-bool', title: 'Working on the parser' }]);
+  assert.match(show('s-bool'), /^\s*idle: (true|false)$/m);
+
+  const question = show('q-frg1');
+  assert.doesNotMatch(question, /askedVia/);
+  assert.match(question, new RegExp(`^\\s*askedBy: grace \\(board, name not checked\\)$`, 'm'));
+  const call = show('d-frg1');
+  assert.doesNotMatch(call, /proposedVia/);
+  assert.match(call, new RegExp(`^\\s*proposedBy: grace \\(board, name not checked\\)$`, 'm'));
+  // Asked by an agent: the plain name, as before.
+  assert.match(show(agentQuestionId), /^\s*askedBy: ada$/m);
+});
+
+// Last in the file: when this fails, the bad event it leaves behind must not reach the tests above.
+test('a title that is only control characters is no title: the tool refuses it and writes nothing', () => {
+  const checked = validateEvent({ v: 1, id: '1767000000002-ada-abcf', at: '2026-12-29T09:20:00.002Z', by: 'ada', via: 'web', type: 'note', ref: 't-aaaa', title: '\u001b\r\n\u0007', data: {} });
+  assert.equal(checked.ok, false);
+  assert.match(checked.reason, /title/);
+
+  const head = sh(['rev-parse', 'HEAD'], cloneA);
+  const ran = hub(cloneA, 'ada', ['note', '\u001b\u0007', '--ref', itemId]);
+  assert.notEqual(ran.code, 0, `the tool accepted it: ${ran.stdout}`);
+  assert.equal(sh(['rev-parse', 'HEAD'], cloneA), head, 'a commit was made');
+  assert.equal(sh(['status', '--porcelain'], cloneA), '', 'a file was left behind');
+});
