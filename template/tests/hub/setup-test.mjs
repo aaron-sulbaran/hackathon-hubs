@@ -729,6 +729,10 @@ test("--yes --dry-run prints the plan, the accounts, and where the real run woul
   const noRepo = await runSetup(box, [...FULL_ARGS, "--skip-github", "--dry-run"], { HUB_TOKEN: token });
   assert.equal(noRepo.code, 0, noRepo.stderr);
   assert.equal(accountListOf(noRepo.stdout), accountList("Vercel   creates the project sample-hackathon-hub in tester-team, sets its key and deploys"));
+  // --skip-tokens leaves the token step out of this run, whatever the environment holds: no token line.
+  const skipped = await runSetup(box, [...FULL_ARGS, "--skip-tokens", "--dry-run"], { HUB_TOKEN: token });
+  assert.equal(skipped.code, 0, skipped.stderr);
+  assert.equal(accountListOf(skipped.stdout), ACCOUNT_LIST, "--skip-tokens was given, and the list still saves a token");
   // A Vercel project of that name that setup did not make stops the real run before the list. The plan says
   // so where it says the run would stop, not on the Event or Team row, and the list does not claim that project.
   writeFileSync(box.env.FAKE_STATE, JSON.stringify({ projects: ["sample-hackathon-hub"] }));
@@ -1084,6 +1088,28 @@ test("an origin that is not on GitHub is named by its address, without the crede
   for (const secret of ["not-a-real-token-0002", "not-a-real-password-0001", "deploy-bot"]) {
     assert.ok(!`${queried.stdout}${queried.stderr}`.includes(secret), `${secret} reached the output`);
   }
+
+  // Three more places a secret can sit in an address: one that does not read as a URL at all (its port is no
+  // number), the short form with a name and a password in front of the host, and a fragment. In each the
+  // secret stays out of the output, and the line still says which host and which path. Dry runs again.
+  const shown = [];
+  for (const [what, address] of [
+    ["a port that is no number", "https://deploy-bot:not-a-real-password-0001@example.com:badport/team/hub.git"],
+    ["the short form with a password", "deploy-bot:not-a-real-password-0001@example.com:team/hub.git"],
+    ["a fragment", "https://example.com/team/hub.git#not-a-real-token-0002"],
+  ]) {
+    spawnSync("git", ["remote", "set-url", "origin", address], { cwd: box.hubDir, env: box.env });
+    const listed = await runSetup(box, ["--yes", "--location", "Room 10", "--dry-run"]);
+    assert.equal(listed.code, 0, `${what}: ${listed.stderr}`);
+    const line = pushLine(listed.stdout);
+    shown.push({
+      what,
+      reachedTheOutput: ["not-a-real-token-0002", "not-a-real-password-0001", "deploy-bot"].filter((secret) => `${listed.stdout}${listed.stderr}`.includes(secret)),
+      namesTheHost: line.startsWith(GIT_PUSHES) && line.includes("example.com"),
+      endsWithThePath: line.endsWith("team/hub.git"),
+    });
+  }
+  assert.deepEqual(shown, ["a port that is no number", "the short form with a password", "a fragment"].map((what) => ({ what, reachedTheOutput: [], namesTheHost: true, endsWithThePath: true })));
 });
 
 // Stands in for ssh, so an origin under an SSH host name stays on this machine: whatever host git names, it
@@ -1257,6 +1283,7 @@ test("whatever a run does in an account is on its list and in its dry run, and n
     { what: "a rerun that changes nothing", earlier: { tools: both }, tools: both, list: "" },
     { what: "that rerun, the token exported since", earlier: { tools: both }, tools: both, token: "now", list: accountList(tokenLine, "Vercel   deploys sample-hackathon-hub again") },
     { what: "that rerun, the token exported both times", earlier: { tools: both }, tools: both, token: "both", list: "" },
+    { what: "that rerun with --skip-tokens, the token exported since", earlier: { tools: both }, tools: both, flags: [...FULL_ARGS, "--skip-tokens"], token: "now", list: "" },
     { what: "by hand first, the repo made by hand, then both tools", earlier: { tools: [] }, byHand: true, tools: both, token: "now" },
     { what: "the board first, the repo made by hand, then gh", earlier: { tools: ["vercel"] }, byHand: true, tools: both },
     { what: "the board first, then gh", earlier: { tools: ["vercel"] }, tools: both, token: "now" },
@@ -1512,6 +1539,20 @@ test("a failed key write is retried with the same key on the next run", async (t
   assert.deepEqual(accountCalls(calls(box).slice(callsBefore)).map((call) => call.args.slice(0, 3).join(" ")), ["env add HUB_KEY", "deploy --prod --yes"]);
   assert.equal(envAdds(calls(box), "HUB_KEY").at(-1).stdin, pending);
   assert.match(finished.stdout, /Board check passed/);
+
+  // The same refusal once more, so another new key waits. A --tokens run now must not put the board out again
+  // under the key that is to be replaced: the token waits for the new key, or the kept key is set first.
+  const refusedAgain = await runSetup(box, ["--deploy", "--new-key"], { PATH: `${brokenBin}:${box.env.PATH}` }, "y\n");
+  assert.equal(refusedAgain.code, 1, `${refusedAgain.stdout}\n${refusedAgain.stderr}`);
+  const waiting = /^HUB_KEY=(\S+)$/m.exec(readFileSync(join(box.hubDir, ".hub-owner.local"), "utf8"))[1];
+  assert.notEqual(waiting, pending);
+  const tokensFrom = calls(box).length;
+  const tokens = await runSetup(box, ["--tokens", "--yes"], { HUB_TOKEN: "github_pat_ONE_example_value_0001" });
+  const duringTokens = accountCalls(calls(box).slice(tokensFrom)).map((call) => call.args.slice(0, 3).join(" "));
+  const keyAt = duringTokens.indexOf("env add HUB_KEY");
+  const deployAt = duringTokens.indexOf("deploy --prod --yes");
+  assert.ok(deployAt < 0 || (keyAt >= 0 && keyAt < deployAt), `a --tokens run deployed the board while its new key was still waiting: ${JSON.stringify(duringTokens)}\n${tokens.stdout}\n${tokens.stderr}`);
+  if (keyAt >= 0) assert.equal(envAdds(calls(box).slice(tokensFrom), "HUB_KEY")[0].stdin, waiting);
 });
 
 test("an existing Vercel project is reused only when named, and then gets a new key", async (t) => {
@@ -1538,6 +1579,58 @@ test("an existing Vercel project is reused only when named, and then gets a new 
   assert.notEqual(newKey, "old-key-from-last-year");
   assert.ok(!reused.stdout.includes(newKey));
   assert.ok(readFileSync(join(box.hubDir, ".hub-owner.local"), "utf8").includes(`/unlock?key=${newKey}`));
+
+  // That new key is owed from the moment setup says the project gets one, whatever stops the run before the
+  // key reaches Vercel. Two such runs, each on a hub of its own: vercel link fails; and the link succeeds, then
+  // the owner file is refused. The run after it sets a new key before it deploys, and its list says so.
+  const lastYear = ["--vercel-project", "last-years-hub"];
+  const stillOwed = [];
+  for (const route of ["vercel link fails, then the same command again", "the folder is linked and the owner file refused, then ./hub setup --yes"]) {
+    const hub = makeSandbox();
+    const itsBoard = await startBoard(hub);
+    t.after(itsBoard.close);
+    writeFileSync(hub.env.FAKE_STATE, JSON.stringify({ projects: ["last-years-hub"], env: { HUB_KEY: "old-key-from-last-year" } }));
+    const linkFails = route.startsWith("vercel link fails");
+    let stopped;
+    if (linkFails) {
+      const brokenBin = join(hub.root, "broken-bin");
+      mkdirSync(brokenBin);
+      writeFileSync(join(brokenBin, "vercel"), `#!/bin/sh\nif [ "$1" = link ]; then echo '{"status":"error","message":"link refused"}'; exit 1; fi\nexec "${join(hub.root, "bin", "vercel")}" "$@"\n`);
+      chmodSync(join(brokenBin, "vercel"), 0o755);
+      stopped = await runSetup(hub, [...FULL_ARGS, ...lastYear], { PATH: `${brokenBin}:${hub.env.PATH}` });
+      assert.match(stopped.stderr, /vercel link failed: link refused/);
+    } else {
+      // A later "!" rule means git would commit the owner file, so setup refuses to put the key in it.
+      const gitignore = join(hub.hubDir, ".gitignore");
+      writeFileSync(gitignore, "node_modules/\n.hub-owner.local\n!.hub-owner.local\n");
+      stopped = await runSetup(hub, [...FULL_ARGS, ...lastYear]);
+      assert.match(stopped.stderr, /Refusing to write the unlock key or link to \.hub-owner\.local/);
+      assert.ok(existsSync(join(hub.hubDir, ".vercel", "project.json")), "the folder was not linked before the stop");
+      // The person takes that rule out, as the message asks.
+      writeFileSync(gitignore, readFileSync(gitignore, "utf8").split("\n").filter((line) => line !== "!.hub-owner.local").join("\n"));
+    }
+    assert.equal(stopped.code, 1, `${route}:\n${stopped.stdout}\n${stopped.stderr}`);
+    assert.match(stopped.stdout, /it gets a new unlock key/);
+    assert.deepEqual(accountCalls(calls(hub)).map((call) => call.args.slice(0, 3).join(" ")).filter((call) => call === "env add HUB_KEY" || call.startsWith("deploy")), [], route);
+
+    const from = calls(hub).length;
+    const again = await runSetup(hub, linkFails ? [...FULL_ARGS, ...lastYear] : ["--yes"]);
+    const during = calls(hub).slice(from);
+    const did = accountCalls(during).map((call) => call.args.slice(0, 3).join(" "));
+    const key = envAdds(during, "HUB_KEY")[0]?.stdin ?? "";
+    const list = accountListOf(again.stdout).split("\n").slice(1).map((line) => line.slice(4));
+    const keyAt = did.indexOf("env add HUB_KEY");
+    const deployAt = did.indexOf("deploy --prod --yes");
+    const differences = [];
+    if (again.code !== 0) differences.push(`ended with exit code ${again.code}: ${again.stderr.trim().split("\n")[0]}`);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(key)) differences.push("no new key reached Vercel");
+    if (deployAt >= 0 && (keyAt < 0 || keyAt > deployAt)) differences.push("deployed while last year's key was still the project's key");
+    if (JSON.parse(readFileSync(hub.env.FAKE_STATE, "utf8")).env.HUB_KEY === "old-key-from-last-year") differences.push("last year's unlock link still opens the board");
+    if (key && (during.some((call) => call.args.join(" ").includes(key)) || `${again.stdout}${again.stderr}`.includes(key))) differences.push("the new key reached argv or the output");
+    if (!list.some((line) => /\bkey\b/.test(line))) differences.push("the list does not name the key");
+    if (differences.length) stillOwed.push({ route, differences, list, did });
+  }
+  assert.deepEqual(stillOwed, []);
 });
 
 test("a coding agent's wrapped deploy output still gives a clean board address", async (t) => {
@@ -1846,6 +1939,9 @@ test("--tokens sets one token as both board variables, through stdin only", asyn
   const dryBoth = await runSetup(box, ["--tokens", "--deploy", "--yes", "--dry-run"], { HUB_TOKEN: token });
   assert.equal(dryBoth.code, 0, dryBoth.stderr);
   assert.equal(accountListOf(dryBoth.stdout), tokenList);
+  // The numbered plan above that list says the same thing: the token step is not one this run skips.
+  const tokenStep = dryBoth.stdout.split("\n").find((line) => line.includes("Live mode token")) ?? "";
+  assert.ok(tokenStep !== "" && !/\sskip\s/.test(tokenStep), `the plan's token step was ${JSON.stringify(tokenStep)}, above a list that saves the token`);
 });
 
 test("--tokens --yes without the token in the environment stops and names the variable", async (t) => {
@@ -1866,6 +1962,15 @@ test("--tokens --yes without the token in the environment stops and names the va
   const closed = await runSetup(box, ["--tokens"]);
   assert.equal(closed.code, 1);
   assert.match(closed.stderr, /Input ended before the board token was pasted/);
+
+  // --new-key asks for a new unlock key, and a --tokens run never makes one. So the two together stop as any
+  // flags that do not fit do, before anything changes on Vercel, and what the run says names both.
+  const from = calls(box).length;
+  const mixed = await runSetup(box, ["--tokens", "--new-key", "--yes"], { HUB_TOKEN: "github_pat_ONE_example_value_0001" });
+  const said = `${mixed.stdout}\n${mixed.stderr}`;
+  assert.deepEqual(accountCalls(calls(box).slice(from)).map((call) => call.args.slice(0, 3).join(" ")), [], `--tokens --new-key went ahead, and made no new key:\n${said}`);
+  assert.equal(mixed.code, 1, said);
+  assert.ok(said.includes("--tokens") && said.includes("--new-key"), said);
 });
 
 test("--separate-tokens reads a read token and a write token", async (t) => {
@@ -1938,6 +2043,18 @@ test("--tokens on a hub with no board from this folder stops there and does noth
   const tokenStep = dry.stdout.split("\n").find((line) => line.includes("Live mode token")) ?? "";
   assert.ok(tokenStep.includes("needs the board first"), `the plan's token step was ${JSON.stringify(tokenStep)}`);
   assert.ok(!`${dry.stdout}${dry.stderr}`.includes(token));
+  assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
+
+  // Last year's project of that name is still on Vercel, and no flag names it. The token step stops before it
+  // looks at any project, so the run ends as above, and its dry run names no project the real run would stop on.
+  writeFileSync(box.env.FAKE_STATE, JSON.stringify({ ...JSON.parse(readFileSync(box.env.FAKE_STATE, "utf8")), projects: ["sample-hackathon-hub"], env: { HUB_KEY: "old-key-from-last-year" } }));
+  const beside = await runSetup(box, ["--tokens", "--yes"], { HUB_TOKEN: token });
+  assert.deepEqual(stepLines(beside.stdout, 8), [NEEDS_THE_BOARD], `${beside.stdout}\n${beside.stderr}`);
+  assert.equal(beside.code, 0, beside.stderr);
+  const dryBeside = await runSetup(box, ["--tokens", "--yes", "--dry-run"], { HUB_TOKEN: token });
+  assert.equal(dryBeside.code, 0, dryBeside.stderr);
+  assert.equal(accountListOf(dryBeside.stdout), "");
+  assert.ok(!dryBeside.stdout.includes("The real run would stop"), `the run ended with exit code 0, and its dry run says it would stop:\n${dryBeside.stdout}`);
   assert.deepEqual(accountCalls(calls(box).slice(callsBefore)), []);
 });
 
