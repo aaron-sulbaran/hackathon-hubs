@@ -337,7 +337,7 @@ async function stepEvent(ctx) {
   const wrote = writeJsonIfChanged(join(ctx.hubDir, CONFIG_FILE), ctx.config);
   ctx.state.eventConfirmed = true;
   say(`  ${event.name} (${event.slug}), ${event.timezone}`);
-  say(`  starts ${event.startsAt || "not set"}, submissions due ${event.submitBy || "not set"}`);
+  say(`  starts ${event.startsAt || "not set"}, submissions close ${event.submitBy || "not set"}`);
   say(wrote ? `  Wrote ${CONFIG_FILE}.` : `  ${CONFIG_FILE} already says this.`);
 }
 

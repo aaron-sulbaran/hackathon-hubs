@@ -100,7 +100,7 @@ The hub comes with starter pages in `kb/`, mostly empty headings. Ask your agent
 ```markdown
 ## Deadlines
 
-- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline
+- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline
 
 ## Calendar
 

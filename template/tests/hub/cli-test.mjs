@@ -220,7 +220,7 @@ test('a clone whose hub commits conflict with origin: sync says NOT synced and f
 
 test('status shows the submission deadline from hub.config.json when the playbook has none', async () => {
   const status = await hub(cloneA, 'ada', ['status']);
-  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions due \(in /);
+  assert.match(status.stdout, /Next deadlines:\n {2}Sun, 9:00\sAM EST Submissions close \(in /);
 });
 
 test('status names who an item waits on only when a block said so', async () => {

@@ -619,7 +619,7 @@ const SUBMIT_TITLE = /\bsubmi(t|ssion)/i;
 export function withSubmitBy(deadlines, root = HUB_ROOT) {
   const submitBy = configOrDefault(root).event.submitBy;
   if (!submitBy || Number.isNaN(Date.parse(submitBy)) || deadlines.some((d) => SUBMIT_TITLE.test(d.title))) return deadlines;
-  return [...deadlines, { at: submitBy, title: 'Submissions due', kind: 'deadline' }].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return [...deadlines, { at: submitBy, title: 'Submissions close', kind: 'deadline' }].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 // ---------- event descriptions ----------

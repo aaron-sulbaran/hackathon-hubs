@@ -161,7 +161,7 @@ sources: [sources/2027-01-15-kickoff.md]
 
 Optional frontmatter keys: `summary:` (one line saying what the page answers; `./hub kb` shows it, falling back to the first line of prose) and `group:` (one of `rules`, `tracks`, `ideas`, `team`, `logistics`), which chooses the page's cluster on the home map; without it the slug decides. Keep each page under about 400 words and one topic. No wide tables; use short lists, which read on a phone. Link pages with `[[kb/slug]]`.
 
-There is no index to append to: `./hub kb` builds the list of every page from the pages themselves, so two people adding pages at once never edit the same file. `kb/index.md` is the center of the map and a hand-kept guide to the starter pages; edit it only to change that guide. `kb/playbook.md` holds the schedule in two sections, `## Deadlines` and `## Calendar`, one line per entry: `- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline`.
+There is no index to append to: `./hub kb` builds the list of every page from the pages themselves, so two people adding pages at once never edit the same file. `kb/index.md` is the center of the map and a hand-kept guide to the starter pages; edit it only to change that guide. `kb/playbook.md` holds the schedule in two sections, `## Deadlines` and `## Calendar`, one line per entry: `- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline`.
 
 ## The tool and git
 

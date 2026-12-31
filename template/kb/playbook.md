@@ -21,7 +21,7 @@ The board reads the two sections below for the countdown, the departures board, 
 Write lines like these under the headings above (lines in this section are not read):
 
 ```
-- 2027-01-17T09:00-05:00 | Submissions due | kind: deadline
+- 2027-01-17T09:00-05:00 | Submissions close | kind: deadline
 - 2027-01-17T07:00-05:00 | Backup demo video recorded | kind: checkpoint
 - 2027-01-15T20:00-05:00 | Hacking starts | kind: event | where: Main hall
 - 2027-01-16T12:00-05:00 | Lunch | kind: meal | until: 2027-01-16T13:00-05:00

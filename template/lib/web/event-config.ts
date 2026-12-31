@@ -61,7 +61,7 @@ export function withConfigDates(agenda: AgendaEntry[], config: EventConfig): Age
   const extra: AgendaEntry[] = [];
   const submitMs = Date.parse(config.event.submitBy);
   if (!Number.isNaN(submitMs) && !agenda.some((entry) => entry.source === "deadline" && SUBMIT_TITLE.test(entry.title))) {
-    extra.push({ id: "config-submit", title: "Submissions due", kind: "deadline", startMs: submitMs, endMs: submitMs, point: true, where: null, source: "deadline" });
+    extra.push({ id: "config-submit", title: "Submissions close", kind: "deadline", startMs: submitMs, endMs: submitMs, point: true, where: null, source: "deadline" });
   }
   const startMs = Date.parse(config.event.startsAt);
   if (!Number.isNaN(startMs) && !agenda.some((entry) => entry.source === "calendar" && HACKING_START.test(entry.title))) {
