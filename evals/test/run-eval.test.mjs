@@ -1,10 +1,10 @@
 // Acceptance tests for the eval harness. They use only the built-in scripted
 // agents and agents defined in a throwaway file, so they need no model, no
 // network and no account. Run: node --test "evals/test/*.test.mjs"
-import { describe, test } from "node:test";
+import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,9 +14,25 @@ import { makeScrubber, scrubValue } from "../lib/util.mjs";
 const evalsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scriptedAgent = join(evalsDir, "agents", "scripted.mjs");
 
+const scratchFolders = [];
 function scratch(name) {
-  return realpathSync(mkdtempSync(join(tmpdir(), `hub-eval-test-${name}-`)));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), `hub-eval-test-${name}-`)));
+  scratchFolders.push(folder);
+  return folder;
 }
+
+// One run of this file makes about a hundred folders with a hub clone in each (a third of a
+// gigabyte). They go when the file is done; EVAL_TEST_KEEP=1 keeps them to look at.
+after(() => {
+  if (process.env.EVAL_TEST_KEEP) return;
+  for (const folder of scratchFolders) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A folder a test made read-only, or one a late process still writes to: leave it.
+    }
+  }
+});
 
 /** One run in its own folders. Returns the result plus where things landed. */
 async function run(name, options) {
