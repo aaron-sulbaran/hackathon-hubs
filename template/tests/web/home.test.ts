@@ -666,6 +666,14 @@ describe("handbook", () => {
     const [line = ""] = lines(page("tracks", "Tracks", "2027-01-15", `Every track.\n\n${many}`))[0] ?? [];
     expect(line.length).toBeLessThanOrEqual(181);
     expect(line.endsWith("\u2026")).toBe(true);
+    // One long word with no space in it: the cut still keeps to the limit and never leaves half a character.
+    const halfACharacter = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (const before of [178, 179, 180, 181]) {
+      const [word = ""] = lines(page("judging", "Judging", "2027-01-16", `How it is judged.\n\n${"a".repeat(before)}\u{1F680}\u{1F680}${"b".repeat(40)}`))[0] ?? [];
+      expect(word.length, `${before}`).toBeLessThanOrEqual(181);
+      expect(word, `${before}`).not.toMatch(halfACharacter);
+      expect(word.endsWith("\u2026"), `${before}`).toBe(true);
+    }
   });
 
   it("names the tracks by their headings", () => {

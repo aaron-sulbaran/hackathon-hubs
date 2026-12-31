@@ -702,10 +702,10 @@ const STARTS_A_LIST = /^(?:[-*]\s|\d+\.\s)/;
 /** Text over the limit loses the last word begun and a mark left at the end, and gets an ellipsis. */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
-  return `${text
-    .slice(0, max + 1)
-    .replace(/\s+\S*$/, "")
-    .replace(/[.,;:]$/, "")}…`;
+  const head = text.slice(0, max + 1);
+  // With a space in reach the cut falls between words. One long word is cut at the limit, never inside a character.
+  const kept = /\s/.test(head) ? head.replace(/\s+\S*$/, "") : head.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  return `${kept.replace(/[.,;:]$/, "")}…`;
 }
 
 /**
