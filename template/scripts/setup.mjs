@@ -39,6 +39,7 @@ import {
   parsePersonSpec,
   pickBoardUrl,
   renderPlan,
+  addressWithoutCredentials,
   repoFromRemote,
   slugify,
   tokenExpiryDays,
@@ -610,7 +611,14 @@ function pushIfAhead(ctx) {
   const branch = currentBranch(ctx);
   const fetched = git(ctx, ["fetch", "-q", "origin", branch]);
   const remoteRef = `refs/remotes/origin/${branch}`;
-  const remoteExists = fetched.ok && git(ctx, ["rev-parse", "--verify", "-q", remoteRef]).ok;
+  const trackingExists = git(ctx, ["rev-parse", "--verify", "-q", remoteRef]).ok;
+  if (!fetched.ok && trackingExists && (Number(git(ctx, ["rev-list", "--count", `${remoteRef}..HEAD`]).out) || 0) === 0) {
+    // A failed fetch says nothing about the remote branch. With nothing ahead
+    // of the local tracking ref there is nothing to push, as the list said.
+    say(`  Push failed: ${lastLine(fetched.err)}. Run: git pull --rebase && git push, then setup again.`);
+    return;
+  }
+  const remoteExists = fetched.ok && trackingExists;
   if (remoteExists) {
     const behind = Number(git(ctx, ["rev-list", "--count", `HEAD..${remoteRef}`]).out) || 0;
     if (behind > 0) {
@@ -815,8 +823,8 @@ function linkProject(ctx) {
       say(`  Reusing the existing Vercel project ${project} (named with --vercel-project); it gets a new unlock key.`);
     }
   } else {
-    say(`  Creating the Vercel project ${project} in scope ${scope}.`);
     approvedOrStop(ctx, "vercel", `create the Vercel project ${project}`);
+    say(`  Creating the Vercel project ${project} in scope ${scope}.`);
     const created = vercel(ctx, ["project", "create", project]);
     if (!created.ok) throw new SetupError(`vercel project create ${project} failed: ${vercelFailure(created)}`);
   }
@@ -991,6 +999,7 @@ async function stepBoard(ctx) {
       say("  This Vercel project has a HUB_KEY that setup never showed a link for. Run ./hub setup --new-key to make one you have.");
     }
   } catch (error) {
+    if (error instanceof UnlistedActionError) throw error;
     if (error instanceof SetupError && key) {
       throw new SetupError(`${error.message}\nThe new unlock key is kept in ${OWNER_LINK_FILE} (readable only by you); running ./hub setup again finishes and gives you its link.`);
     }
@@ -1040,7 +1049,6 @@ async function stepTokens(ctx) {
     say("  Without a token the board shows the files from its last deploy and cannot save anything.");
     say("  With one GitHub token (this repo only) it reads the repo live and saves what people post from the board.");
     want = await ctx.asker.confirm("  Set it up now? It takes about two minutes.", false);
-    if (want) ctx.approved.vercel = true;
   }
   if (!want) {
     say("  Skipped. Any time later: ./hub setup --tokens");
@@ -1060,13 +1068,8 @@ async function stepTokens(ctx) {
     throw new SetupError(`--tokens --yes reads the token from the environment, and ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set. Export it, or run ./hub setup --tokens without --yes to paste it.`);
   }
   const envTaken = fromEnv && (ctx.opts.yes || !process.stdin.isTTY);
-  if (ctx.opts.tokens && envTaken) {
-    const project = vercelProjectName(ctx);
-    const from = ctx.opts["separate-tokens"] ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
-    const gate = await askAccountActions(ctx, [
-      `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${ctx.config.hub.repo}`,
-      `Vercel   deploys ${project} again`,
-    ]);
+  if (envTaken && !ctx.tokenListed) {
+    const gate = await confirmTokenActions(ctx);
     if (gate) return gate;
   }
   const values = new Map();
@@ -1235,6 +1238,7 @@ async function gatherPlanFacts(ctx) {
     gitRepo,
     uncommitted: !gitRepo || git(ctx, ["status", "--porcelain"]).out !== "",
     originExists: repoExistsNow,
+    originAddress: origin.ok ? addressWithoutCredentials(origin.out) : "",
     unpushed,
     plannedRepo: `${ctx.opts["github-owner"] ?? (ctx.facts.gh.login || "<you>")}/${ctx.opts["repo-name"] ?? `${event.slug}-hub`}`,
     repo,
@@ -1256,7 +1260,8 @@ async function gatherPlanFacts(ctx) {
     deployed: Boolean(ctx.state.boardUrl),
     boardUrl: ctx.state.boardUrl ?? "",
     needsDeploy: Boolean(ctx.state.needsDeploy),
-    tokenFromEnv: Boolean(ctx.opts.yes && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN)),
+    tokenFromEnv: Boolean((ctx.opts.yes || (ctx.opts.tokens && !process.stdin.isTTY)) && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN)),
+    tokensOnly: Boolean(ctx.opts.tokens),
     separateTokens: Boolean(ctx.opts["separate-tokens"]),
     tokensSet: Boolean(ctx.state.tokensSet) && !ctx.opts.tokens,
     wantTokens: Boolean(ctx.opts.tokens || (ctx.opts.yes && (ctx.opts["separate-tokens"] ? process.env.HUB_READ_TOKEN && process.env.HUB_WRITE_TOKEN : process.env.HUB_TOKEN))),
@@ -1292,6 +1297,7 @@ async function askAccountActions(ctx, actions) {
   }
   ctx.approved.github = ctx.approved.github || actions.some((line) => line.startsWith("GitHub"));
   ctx.approved.vercel = ctx.approved.vercel || actions.some((line) => line.startsWith("Vercel"));
+  if (actions.some((line) => line.includes("saves the GitHub token"))) ctx.tokenListed = true;
   return 0;
 }
 
@@ -1299,6 +1305,14 @@ async function confirmAccountActions(ctx) {
   const facts = await gatherPlanFacts(ctx);
   if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
   return askAccountActions(ctx, accountActions(facts));
+}
+
+// The token step's own list, from the same facts and the same builder as
+// every other list; shown when the main list carried no token line.
+async function confirmTokenActions(ctx) {
+  const facts = await gatherPlanFacts(ctx);
+  if (facts.vercelProjectError) throw new SetupError(facts.vercelProjectError);
+  return askAccountActions(ctx, accountActions({ ...facts, tokensOnly: true, tokenFromEnv: true }));
 }
 
 function writeSetupReport(ctx) {
@@ -1332,6 +1346,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     team: null,
     createdRepo: "",
     approved: { github: false, vercel: false },
+    tokenListed: false,
     byHand: [],
     boardCheckFailed: false,
     inviteOutstanding: false,
@@ -1386,7 +1401,8 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     if (gate) return gate;
     stepGithub(ctx);
     await stepBoard(ctx);
-    await stepTokens(ctx);
+    const tokenGate = await stepTokens(ctx);
+    if (tokenGate) return tokenGate;
     stepMessage(ctx);
     writeSetupReport(ctx);
     return ctx.boardCheckFailed ? 2 : 0;

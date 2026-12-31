@@ -268,6 +268,19 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
+// An origin address safe to print: any name and password in it are removed.
+export function addressWithoutCredentials(address) {
+  const text = String(address ?? "").trim();
+  try {
+    const url = new URL(text);
+    url.username = "";
+    url.password = "";
+    return url.toString();
+  } catch {
+    return text;
+  }
+}
+
 // The repo GitHub shows for an origin URL, or "" when origin is not on GitHub.
 export function repoFromRemote(url) {
   const match = /github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(url ?? "").trim());
@@ -452,28 +465,39 @@ export function accountActions(facts) {
   const lines = [];
   const ghLoggedIn = Boolean(facts.gh?.loggedIn);
   const githubActive = !facts.skipGithub && ghLoggedIn;
+  const tokensRun = Boolean(facts.tokensOnly);
 
   let githubLine = false;
   let repoCreated = false;
-  if (!facts.deployOnly && githubActive && !facts.originExists) {
+  if (!facts.deployOnly && !tokensRun && githubActive && !facts.originExists) {
     lines.push(`GitHub   creates the private repo ${facts.plannedRepo} and pushes this folder to it`);
     githubLine = true;
     repoCreated = true;
-  } else if (!facts.deployOnly && facts.originExists && facts.unpushed) {
-    lines.push(`GitHub   pushes this folder to ${facts.repo}`);
+  } else if (!facts.deployOnly && !tokensRun && facts.originExists && facts.unpushed) {
+    lines.push(`GitHub   pushes this folder to ${facts.repo || facts.originAddress}`);
     githubLine = true;
   }
 
   const invites = facts.invitesToSend ?? [];
-  if (!facts.deployOnly && githubActive && invites.length) {
+  if (!facts.deployOnly && !tokensRun && githubActive && invites.length) {
     const joined = invites.join(", ");
     lines.push(githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
   }
+
+  // The board step acts on the repo this run leaves behind, not the one the
+  // hub had before it: a run that creates the repo also sets HUB_REPO.
+  const futureRepo = repoCreated ? facts.plannedRepo : facts.repo;
+  const hubRepoSet = repoCreated ? false : facts.hubRepoSet;
 
   const vercelActive = !facts.skipVercel && Boolean(facts.vercel?.installed) && Boolean(facts.vercel?.loggedIn) && !facts.vercelProjectError;
   if (vercelActive) {
     const project = facts.vercelProject;
     const scope = facts.vercel.scope || "?";
+    const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
+    const tokenLine =
+      !facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet && futureRepo
+        ? `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${futureRepo}`
+        : null;
     if (!facts.vercelLinked) {
       if (facts.vercelProjectReused) {
         lines.push(`Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
@@ -481,18 +505,21 @@ export function accountActions(facts) {
       } else {
         lines.push(`Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
       }
+      if (tokenLine) lines.push(tokenLine);
+    } else if (tokensRun) {
+      if (tokenLine) {
+        lines.push(tokenLine);
+        lines.push(`Vercel   deploys ${project} again`);
+      }
     } else if (facts.newKey || facts.pendingNewKey) {
       lines.push(`Vercel   sets a new key on ${project} and deploys again`);
       lines.push("         everyone has to open the new unlock link");
-    } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (facts.repo && !facts.hubRepoSet) || facts.needsDeploy) {
+      if (tokenLine) lines.push(tokenLine);
+    } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
       lines.push(`Vercel   deploys ${project} again`);
-    }
-
-    const tokenRepo = repoCreated ? facts.plannedRepo : facts.repo;
-    if (!facts.deployOnly && facts.tokenFromEnv && !facts.tokensSet && tokenRepo) {
-      const repo = tokenRepo;
-      const from = facts.separateTokens ? "tokens from HUB_READ_TOKEN and HUB_WRITE_TOKEN" : "token from HUB_TOKEN";
-      lines.push(`Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${repo}`);
+      if (tokenLine) lines.push(tokenLine);
+    } else if (tokenLine) {
+      lines.push(tokenLine);
     }
   }
 
