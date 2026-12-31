@@ -168,9 +168,9 @@ function heading(number, title) {
 
 // At each place that changes an account: stop instead of acting when the
 // list the person said yes to held no line for that account.
-function approvedOrStop(ctx, account, action) {
+function approvedOrStop(ctx, account, action, target) {
   try {
-    requireApproved(ctx.approved, account, action);
+    requireApproved(ctx.approved, account, action, target);
   } catch {
     throw new UnlistedActionError(action);
   }
@@ -684,7 +684,7 @@ function invite(ctx) {
       say(`  ${login}: already has access.`);
       continue;
     }
-    approvedOrStop(ctx, "github", `invite ${login}`);
+    approvedOrStop(ctx, "github", `invite ${login}`, { invite: login });
     const sent = sh(ctx, "gh", ["api", "-X", "PUT", `repos/${repo}/collaborators/${login}`, "-f", "permission=push", "--silent"]);
     if (sent.ok) ctx.inviteOutstanding = true;
     say(sent.ok ? `  ${login}: invited with write access.` : `  ${login}: invite failed (${lastLine(sent.err)}).`);
@@ -714,7 +714,8 @@ function stepGithub(ctx) {
   if (!origin.ok) {
     const repoName = ctx.opts["repo-name"] ?? `${ctx.config.event.slug}-hub`;
     if (ctx.opts["skip-github"] || !ctx.facts.gh.loggedIn) {
-      if (!ctx.opts["skip-github"] && !ctx.facts.gh.loggedIn) markByHand(ctx, "github");
+      // Skipped or not logged in, the step is printed under "By hand" and is still the person's.
+      markByHand(ctx, "github");
       printManualRepo(ctx, repoName);
       return;
     }
@@ -793,6 +794,8 @@ function setEnv(ctx, name, value, { sensitive }) {
 }
 
 function vercelProjectName(ctx, slug = ctx.config.event.slug) {
+  // A linked folder acts on the project it is linked to, whatever --vercel-project names now.
+  if (ctx.state.vercelProject && existsSync(join(ctx.hubDir, ".vercel", "project.json"))) return ctx.state.vercelProject;
   return ctx.opts["vercel-project"] ?? ctx.state.vercelProject ?? `${slug}-hub`;
 }
 
@@ -1004,6 +1007,8 @@ async function stepBoard(ctx) {
     ctx.state.pendingKeySet = true;
     delete ctx.state.newKeyOwed;
     ctx.state.keyShown = false;
+    // On disk at once: a run killed in the deploy that follows must not make a second key next time.
+    saveState(ctx);
     changed = true;
   }
   try {
@@ -1220,6 +1225,8 @@ async function gatherPlanFacts(ctx) {
   const promptCurrent = !rendered.error && readText(join(ctx.hubDir, PROMPT_FILE)) === rendered.data;
   const gitRepo = existsSync(join(ctx.hubDir, ".git"));
   const origin = gitRepo ? git(ctx, ["remote", "get-url", "origin"]) : { ok: false, out: "" };
+  const pushUrl = origin.ok ? git(ctx, ["remote", "get-url", "--push", "origin"]) : origin;
+  const pushAddress = origin.ok ? (pushUrl.ok ? pushUrl.out : origin.out) : "";
   const repo = ctx.opts.tokens ? config.hub.repo : ctx.opts.repo ?? (repoFromRemote(origin.out) || config.hub.repo);
   const onboarding = onboardingOwners(ctx.hubDir);
   const linked = existsSync(join(ctx.hubDir, ".vercel", "project.json"));
@@ -1292,7 +1299,10 @@ async function gatherPlanFacts(ctx) {
     gitRepo,
     uncommitted: !gitRepo || git(ctx, ["status", "--porcelain"]).out !== "",
     originExists: repoExistsNow,
-    originAddress: origin.ok ? addressWithoutCredentials(origin.out) : "",
+    // Where git pushes, which is the push address when the remote has one of its own.
+    originRemote: origin.ok,
+    originRepo: pushAddress ? repoFromRemote(pushAddress) : "",
+    originAddress: pushAddress ? addressWithoutCredentials(pushAddress) : "",
     repoUnknown: Boolean(origin.ok && !repo),
     unpushed,
     plannedRepo: `${ctx.opts["github-owner"] ?? (ctx.facts.gh.login || "<you>")}/${ctx.opts["repo-name"] ?? `${event.slug}-hub`}`,
@@ -1367,6 +1377,7 @@ async function askAccountActions(
     }
   }
   ctx.approved.github = ctx.approved.github || entries.some((entry) => entry.account === "github");
+  ctx.approved.invites.push(...entries.flatMap((entry) => entry.invites ?? []));
   ctx.approved.vercel = ctx.approved.vercel || entries.some((entry) => entry.account === "vercel");
   if (entries.some((entry) => entry.line.includes("saves the GitHub token"))) ctx.tokenListed = true;
   return 0;
@@ -1419,7 +1430,7 @@ export async function main(argv, { hubDir = resolve(dirname(fileURLToPath(import
     config: null,
     team: null,
     createdRepo: "",
-    approved: { github: false, vercel: false },
+    approved: { github: false, vercel: false, invites: [] },
     tokenListed: false,
     byHand: [],
     boardCheckFailed: false,

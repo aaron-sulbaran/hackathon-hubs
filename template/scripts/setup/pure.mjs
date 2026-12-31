@@ -268,16 +268,17 @@ export function withIgnoreLines(text, names) {
   return { text: `${base}${base ? "\n" : ""}# Written by ./hub setup: local secrets and state\n${missing.join("\n")}\n`, added: missing };
 }
 
-// An origin address safe to print: any name, password, query string or fragment in it is removed.
-// Nothing that stands before the last "@" is kept, whatever follows it: a password can hold any
-// character, so no shape of an address is trusted to say where the password ends. That costs an
-// address with an "@" in its path the part before it; it never shows a secret.
+// An origin address safe to print, or "" when it cannot be shown whole. Any name, password, query string or
+// fragment in it is removed. What stands before an "@" may be a secret (a password can hold any character) or
+// part of the path, and nothing tells the two apart: such an address is not shown in part, the caller names
+// the remote instead.
 export function addressWithoutCredentials(address) {
   const text = String(address ?? "").trim();
   // A folder on this machine holds no credentials, whatever stands in its name.
-  if (/^(?:\/(?!\/)|[.~])/.test(text)) return text;
+  if (/^(?:\/(?!\/)|\.\.?\/|~\/)/.test(text)) return text;
+  const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
   let cleaned = text;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+  if (SCHEME.test(text)) {
     try {
       const url = new URL(text);
       url.username = "";
@@ -289,9 +290,15 @@ export function addressWithoutCredentials(address) {
       // Not a URL Node can read; it goes on as text.
     }
   }
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(cleaned)?.[0] ?? "";
-  const rest = cleaned.slice(scheme.length);
-  return scheme + rest.slice(rest.lastIndexOf("@") + 1).replace(/[?#].*$/s, "");
+  const scheme = SCHEME.exec(cleaned)?.[0] ?? "";
+  let rest = cleaned.slice(scheme.length);
+  const at = rest.lastIndexOf("@");
+  if (at >= 0) {
+    // A name, or a name and a password, in front of a host has no "/", "?" or "#" in it.
+    if (/[/?#]/.test(rest.slice(0, at))) return "";
+    rest = rest.slice(at + 1);
+  }
+  return scheme + rest.replace(/[?#].*$/s, "");
 }
 
 // The repo GitHub shows for an origin URL, or "" when origin is not on GitHub.
@@ -482,7 +489,7 @@ export function buildPlan(facts) {
 // it belongs to, so a yes can be read from the entry and not from its words.
 export function accountActionEntries(facts) {
   const entries = [];
-  const add = (account, line) => entries.push({ account, line });
+  const add = (account, line, more = {}) => entries.push({ account, line, ...more });
   const ghLoggedIn = Boolean(facts.gh?.loggedIn);
   const githubActive = !facts.skipGithub && ghLoggedIn;
   const tokensRun = Boolean(facts.tokensOnly);
@@ -495,14 +502,18 @@ export function accountActionEntries(facts) {
     githubLine = true;
     repoCreated = true;
   } else if (!facts.deployOnly && !tokensRun && facts.originExists && facts.unpushed) {
-    add("github", repoUnknown ? `Git      pushes this folder to ${facts.originAddress}` : `GitHub   pushes this folder to ${facts.repo || facts.originAddress}`);
-    githubLine = true;
+    // The line names where git really pushes: the origin's GitHub repo, or its address when it is none,
+    // whatever repo the hub has on record. An address that cannot be shown whole is named as the remote.
+    const toGit = repoUnknown || Boolean(facts.originRemote && !facts.originRepo);
+    add("github", toGit ? `Git      pushes this folder to ${facts.originAddress || "origin"}` : `GitHub   pushes this folder to ${facts.originRepo || facts.repo}`);
+    githubLine = !toGit;
   }
 
   const invites = facts.invitesToSend ?? [];
   if (!facts.deployOnly && !tokensRun && !repoUnknown && githubActive && invites.length) {
     const joined = invites.join(", ");
-    add("github", githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`);
+    // The logins go with the line: each invite is held against them when it is sent.
+    add("github", githubLine ? `         invites ${joined} (GitHub emails them)` : `GitHub   invites ${joined} (GitHub emails them)`, { invites: [...invites] });
   }
 
   // The board step acts on the repo this run leaves behind, not the one the
@@ -527,6 +538,12 @@ export function accountActionEntries(facts) {
       (!facts.deployOnly || tokensRun) && facts.tokenFromEnv && !facts.tokensSet && futureRepo
         ? `Vercel   saves the GitHub ${from} on ${project}, so the board can read and write ${futureRepo}`
         : null;
+    // Saving a token is followed by a deploy of its own, so the list names both, wherever the token line stands.
+    const saveToken = () => {
+      if (!tokenLine) return;
+      add("vercel", tokenLine);
+      add("vercel", `Vercel   deploys ${project} again`);
+    };
     if (!facts.vercelLinked) {
       if (facts.vercelProjectReused) {
         add("vercel", `Vercel   deploys to your existing project ${project} in ${scope} and sets a new key`);
@@ -534,22 +551,19 @@ export function accountActionEntries(facts) {
       } else {
         add("vercel", `Vercel   creates the project ${project} in ${scope}, sets its key and deploys`);
       }
-      if (tokenLine) add("vercel", tokenLine);
+      saveToken();
     } else if (tokensRun) {
-      if (tokenLine) {
-        add("vercel", tokenLine);
-        add("vercel", `Vercel   deploys ${project} again`);
-      }
-    } else if (facts.newKey || facts.pendingNewKey) {
+      saveToken();
+    } else if (facts.newKey || facts.pendingNewKey || !facts.hubKeySet) {
+      // Also a board whose key is no longer on Vercel: the run makes a new one.
       add("vercel", `Vercel   sets a new key on ${project} and deploys again`);
       add("vercel", "         everyone has to open the new unlock link");
-      if (tokenLine) add("vercel", tokenLine);
-    } else if (facts.forceDeploy || !facts.deployed || !facts.hubKeySet || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
+      saveToken();
+    } else if (facts.forceDeploy || !facts.deployed || (futureRepo && !hubRepoSet) || facts.needsDeploy) {
       add("vercel", `Vercel   deploys ${project} again`);
-      if (tokenLine) add("vercel", tokenLine);
-    } else if (tokenLine) {
-      add("vercel", tokenLine);
-      add("vercel", `Vercel   deploys ${project} again`);
+      saveToken();
+    } else {
+      saveToken();
     }
   }
 
@@ -563,8 +577,11 @@ export function accountActions(facts) {
 
 // The backstop behind the list: an account action this run did not show and
 // get a yes for stops here instead of happening.
-export function requireApproved(approved, account, action) {
-  if (approved?.[account]) return;
+export function requireApproved(approved, account, action, target) {
+  // An invite is approved by login: the list named the people, so only they are invited.
+  const invite = target?.invite?.toLowerCase();
+  const named = !invite || (approved?.invites ?? []).some((login) => login.toLowerCase() === invite);
+  if (approved?.[account] && named) return;
   throw new Error(`${action} was not on the list`);
 }
 
