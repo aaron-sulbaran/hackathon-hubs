@@ -1,6 +1,6 @@
 import type { PersonStateName } from "./person-state";
 import type { AgendaEntry } from "./playbook";
-import type { Board } from "./types";
+import type { Board, KbPage } from "./types";
 
 // What the home page is built from: the clock, what needs a person, who is on
 // what, and the latest posts, as plain data. The page only lays it out, so the
@@ -41,12 +41,14 @@ export interface HomeClock {
   lines: string[];
   /** True when the plain "Take it back" button stands beside the first line. */
   takeBack: boolean;
-  /** How much of the bar is still lit, 1 down to 0. Null when there are no dates. */
+  /** How much of the bar is still lit, 1 down to 0. Null when the start or the deadline is not known: then there is no bar. */
   left: number | null;
+  /** What the key "Copy that line" copies, when the clock asks for a date. Null when it asks for nothing. */
+  copy: string | null;
 }
 
 export function homeClock(_input: HomeInput): HomeClock {
-  return { kind: "no-dates", title: "", titleHidden: false, big: [], label: "", timer: false, lines: [], takeBack: false, left: null };
+  return { kind: "no-dates", title: "", titleHidden: false, big: [], label: "", timer: false, lines: [], takeBack: false, left: null, copy: null };
 }
 
 // ---------- needs you ----------
@@ -102,7 +104,12 @@ export interface HomePerson {
   words: string;
   task: string | null;
   branch: string | null;
+  /** The one file shown in the row, and how many more: "app/page.tsx and 4 more". Null without a pulse or without files. */
   file: string | null;
+  /** Every file of their latest pulse, for the opened row. */
+  files: string[];
+  /** The tool their agent runs in, as people write it: "Claude Code". Null when their agent never posted. */
+  tool: string | null;
   cable: Cable;
   /** "Same file as Grace: app/page.tsx", one line per file. */
   overlaps: string[];
@@ -130,7 +137,14 @@ export interface HomePost {
   by: string;
   /** Quiet words after the name: "from the board", "by hand", or nothing for an agent. */
   from: string;
+  /** What the post says: the word for what happened, the thing it happened to, then the post's own sentence. */
   text: string;
+  /** The first name of who posted it. */
+  name: string;
+  /** The item, question, decision or session the post is about, or null. */
+  ref: string | null;
+  /** The title of what the post is about, for the opened row: the question under an answer. Null without one. */
+  about: string | null;
 }
 
 /** What stands in the list when there is no post. */
@@ -140,7 +154,86 @@ export function homePosts(_input: HomeInput): { posts: HomePost[]; older: boolea
   return { posts: [], older: false };
 }
 
+// ---------- schedule and handbook ----------
+
+export interface HomeScheduleRow {
+  id: string;
+  at: string;
+  title: string;
+  /** True for the one row that is lit. */
+  lit: boolean;
+  where: string | null;
+}
+
+/** The plain link after the rows. */
+export const WHOLE_SCHEDULE = { label: "", href: "" };
+
+/** The next four entries, and the sentence that stands there instead when there is none. */
+export function homeSchedule(_input: HomeInput): { rows: HomeScheduleRow[]; empty: string | null } {
+  return { rows: [], empty: null };
+}
+
+export interface HomeHandbookRow {
+  slug: string;
+  label: string;
+  /** The first lines of the page: one for a paragraph, up to three for a list. */
+  lines: string[];
+}
+
+/** The five handbook pages the hub has, in their fixed order. */
+export function homeHandbook(_pages: KbPage[]): HomeHandbookRow[] {
+  return [];
+}
+
+// ---------- what a key posts, and what stays on the page after it ----------
+
+export interface HomeAct {
+  type: string;
+  ref?: string;
+  title: string;
+  data?: Record<string, unknown>;
+}
+
+/** What pressing a key of a "Needs you" row posts, and the line that stays under the heading afterwards. Null for a key that posts nothing. */
+export function pressed(_input: HomeInput, _need: HomeNeed, _key: string, _typed?: string): { post: HomeAct; said: string } | null {
+  return null;
+}
+
+/** What "Take it back" posts. */
+export function takeBackPost(): HomeAct {
+  return { type: "", title: "" };
+}
+
+/** A note for one teammate's agent, from the row of that teammate. */
+export function agentNotePost(_name: string, _text: string): HomeAct {
+  return { type: "", title: "" };
+}
+
+/** A reply to a post. */
+export function replyPost(_post: Pick<HomePost, "name" | "ref">, _text: string): HomeAct {
+  return { type: "", title: "" };
+}
+
+// ---------- sentences for when something is wrong ----------
+
+/** Above the list of needs on a board that has no way to save. */
+export const CANNOT_SAVE = "";
+/** The row's sentence when the hub could not be read. */
+export const CANNOT_READ = "";
+/** The row's sentence when hub.config.json could not be used. */
+export const CONFIG_MISTAKE = "";
+
 // ---------- small facts the page needs ----------
+
+/** The second line of the header: who the page is built for. */
+export function headerLine(_input: HomeInput): string {
+  return "";
+}
+
+/** The tool an agent runs in, as people write it; anything not on the short list as posted. */
+export function toolName(_agent: string | null | undefined): string | null {
+  return null;
+}
 
 /** The board's clock: the real time, or HUB_NOW when the board runs on a local folder and never on a deployment. */
 export function nowFrom(_env: Record<string, string | undefined>, realNowMs: number): number {
