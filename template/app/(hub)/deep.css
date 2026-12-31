@@ -7,8 +7,9 @@
 
 /* The left column has what the page is about. What is marked "right" stands beside it. */
 .hub.deep .grid > .right { float: right; clear: right; width: 46.15%; }
-/* A line closes the two columns, so the line between them does not end in mid-air on a short page. */
-.hub.deep .grid:last-child { border-bottom: 1px solid var(--line); }
+/* A line closes the two columns, so the line between them does not end in mid-air on a short page.
+   Only where there are two columns: on a phone it would double the line of the tabs under it. */
+@media (min-width: 981px) { .hub.deep .grid:last-child { border-bottom: 1px solid var(--line); } }
 
 /* A drawn part, cut out of the flat strip: an outlet with a person's plug, or with three cords. */
 .hub.deep .part { width: 38px; height: 38px; margin-top: 1px; overflow: visible; }

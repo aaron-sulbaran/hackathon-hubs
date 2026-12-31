@@ -38,6 +38,6 @@
 {"inside":["@media (max-width: 760px)"],"parts":[".hub.deep .main > .day"],"declarations":{"padding-top":"18px"}},
 {"inside":["@media (max-width: 760px)"],"parts":[".hub.deep .main > .day + .day"],"declarations":{"margin-top":"18px"}},
 {"inside":["@media (min-width: 981px)"],"parts":[".hub.deep .grid > .whose"],"declarations":{"position":"sticky","top":"0","max-height":"100vh","overflow-y":"auto"}},
-{"inside":[],"parts":[".hub.deep .grid:last-child"],"declarations":{"border-bottom":"1px solid var(--line)"}}
+{"inside":["@media (min-width: 981px)"],"parts":[".hub.deep .grid:last-child"],"declarations":{"border-bottom":"1px solid var(--line)"}}
 ]
 }
