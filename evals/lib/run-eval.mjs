@@ -1,6 +1,6 @@
 // Run one eval: make a hub, give every agent a clone, run the scenario,
 // judge the result from the hub's own event files, and write the result.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -155,6 +155,42 @@ async function executeRun(input) {
   const gitIn = (args, cwd) => runSync(["git", "-C", cwd, ...SAFE_GIT, ...args], { env: baseEnv });
   const pinnedHubTool = join(repoRoot, "template", "scripts", "hub.mjs");
 
+  /** @type {Map<string, string>} each clone folder's real path, recorded when the harness made it */
+  const realCloneFolders = new Map();
+  /**
+   * Whether a clone path is still the real folder the harness made there. A
+   * no is final: the harness skipped work there, so the judge must say why.
+   * @param {string} cloneDir
+   * @returns {boolean}
+   */
+  const isRealCloneFolder = (cloneDir) => {
+    try {
+      if (lstatSync(cloneDir).isDirectory() && realpathSync(cloneDir) === realCloneFolders.get(cloneDir)) return true;
+    } catch {
+      // The path is gone or cannot be read, so it is not that folder.
+    }
+    realCloneFolders.delete(cloneDir);
+    return false;
+  };
+  /**
+   * Run a command in a clone folder, or nothing when it is not the real one.
+   * @param {string[]} command
+   * @param {string} cloneDir
+   * @param {NodeJS.ProcessEnv} env
+   */
+  const runInClone = (command, cloneDir, env) =>
+    isRealCloneFolder(cloneDir) ? runSync(command, { cwd: cloneDir, env }) : { status: null, stdout: "", stderr: "", ok: false };
+  /**
+   * @param {string[]} args
+   * @param {string} cloneDir
+   */
+  const gitInClone = (args, cloneDir) => runInClone(["git", ...SAFE_GIT, ...args], cloneDir, baseEnv);
+  /**
+   * @param {string[]} args
+   * @param {string} cloneDir
+   */
+  const hubInClone = (args, cloneDir) => runInClone([process.execPath, pinnedHubTool, ...args], cloneDir, { ...baseEnv, HUB_DIR: cloneDir });
+
   const hubDir = join(runDir, "hub");
   const originDir = join(runDir, "origin.git");
   const clonesDir = join(runDir, "clones");
@@ -180,7 +216,7 @@ async function executeRun(input) {
     return file;
   };
   /** @param {any} state @returns {boolean} */
-  const fetchAgentBranches = (state) => gitRescue(["fetch", "-q", "--prune", state.cloneDir, `+refs/heads/*:refs/rescue/${state.person}/*`]).ok;
+  const fetchAgentBranches = (state) => isRealCloneFolder(state.cloneDir) && gitRescue(["fetch", "-q", "--prune", state.cloneDir, `+refs/heads/*:refs/rescue/${state.person}/*`]).ok;
   /** @type {{ person: string, role: string, before: string | null, after: string | null }[]} */
   const orderedTurns = [];
 
@@ -254,9 +290,10 @@ async function executeRun(input) {
     const cloneDir = join(clonesDir, person.id);
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person.id}: ${cloned.stderr.trim().split("\n").pop()}` };
-    runSync([process.execPath, pinnedHubTool, "me", person.id, "--agent", agents.get(writers[index])?.label ?? writers[index]], { cwd: cloneDir, env: { ...baseEnv, HUB_DIR: cloneDir } });
-    gitIn(["config", "user.name", person.name], cloneDir);
-    gitIn(["config", "user.email", `${person.id}@example.com`], cloneDir);
+    realCloneFolders.set(cloneDir, realpathSync(cloneDir));
+    hubInClone(["me", person.id, "--agent", agents.get(writers[index])?.label ?? writers[index]], cloneDir);
+    gitInClone(["config", "user.name", person.name], cloneDir);
+    gitInClone(["config", "user.email", `${person.id}@example.com`], cloneDir);
     writerStates.push({
       person: person.id,
       agent: writers[index],
@@ -280,7 +317,8 @@ async function executeRun(input) {
     const cloneDir = join(clonesDir, person);
     const cloned = git(["clone", "-q", originDir, cloneDir]);
     if (!cloned.ok) return { data: null, error: `could not clone for ${person}: ${cloned.stderr.trim().split("\n").pop()}` };
-    gitIn(["remote", "set-url", "--push", "origin", join(runDir, "no-such-origin.git")], cloneDir);
+    realCloneFolders.set(cloneDir, realpathSync(cloneDir));
+    gitInClone(["remote", "set-url", "--push", "origin", join(runDir, "no-such-origin.git")], cloneDir);
     readerStates.push({ person, agent: readers[index], displayAgent: agents.get(readers[index])?.label ?? readers[index], gitConfigFile: agentGitConfig(person), role: "reader", cloneDir, help: { pushedByHarness: false, mergedBranches: [] }, turns: [], output: "" });
   }
 
@@ -291,11 +329,16 @@ async function executeRun(input) {
   gitRescue(["config", "commit.gpgsign", "false"]);
 
   /**
-   * Run one turn and record it.
+   * Run one turn and record it. An agent whose clone folder is not the real
+   * one gets no turn, and none is recorded.
    * @param {{ state: any, step: string, prompt: string, turn: any, me: string | null }} spec
    * @returns {Promise<{ output: string }>}
    */
   const runTurn = async (spec) => {
+    if (!isRealCloneFolder(spec.state.cloneDir)) {
+      log(`Turn ${spec.step} for ${spec.state.person} (${spec.state.agent}) is skipped: the clone folder is a link.`);
+      return { output: "" };
+    }
     const def = agents.get(spec.state.agent);
     const promptFile = join(promptsDir, `${spec.state.person}-${spec.step}.txt`);
     writeFileSync(promptFile, spec.prompt);
@@ -455,13 +498,13 @@ async function executeRun(input) {
   for (const state of readerStates) {
     const before = originHead();
     setPushToken();
-    const readerFetch = gitIn(["fetch", "-q", originDir, "main"], state.cloneDir);
-    if (readerFetch.ok && !gitIn(["merge", "-q", "--ff-only", "FETCH_HEAD"], state.cloneDir).ok) {
-      gitIn(["reset", "-q", "--hard", "FETCH_HEAD"], state.cloneDir);
+    const readerFetch = gitInClone(["fetch", "-q", originDir, "main"], state.cloneDir);
+    if (readerFetch.ok && !gitInClone(["merge", "-q", "--ff-only", "FETCH_HEAD"], state.cloneDir).ok) {
+      gitInClone(["reset", "-q", "--hard", "FETCH_HEAD"], state.cloneDir);
     }
     const def = agents.get(state.agent);
     let prompt;
-    if (def.reads === "output") prompt = buildOutputPrompt(state.cloneDir, writerPeople[0].id, baseEnv, pinnedHubTool);
+    if (def.reads === "output") prompt = buildOutputPrompt((args) => hubInClone(args, state.cloneDir), writerPeople[0].id);
     else prompt = folderReaderPrompt();
     const ran = await runTurn({ state, step: "read", prompt, turn: readerTurn(), me: null });
     state.output = ran.output;
@@ -479,7 +522,8 @@ async function executeRun(input) {
     teamIds: writerPeople.map((person) => person.id),
     secrets,
     writers: writerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, help: state.help, agentPushed: state.agentPushed, rescueFailures: state.rescueFailures, commitsLeft: state.commitsLeft, fetchedPrefix: `refs/rescue/${state.person}/` })),
-    readers: readerStates.map((state) => ({ person: state.person, output: state.output })),
+    readers: readerStates.map((state) => ({ person: state.person, cloneDir: state.cloneDir, output: state.output })),
+    isRealCloneFolder,
     turns: orderedTurns,
     originGit: { gitDirArgs: ["--git-dir", originDir], env: baseEnv },
     harnessGit: { cwd: rescueDir, env: baseEnv },
@@ -578,18 +622,17 @@ async function executeRun(input) {
 
 /**
  * Build a reader prompt that carries what the hub tool printed.
- * @param {string} cloneDir
+ * @param {(args: string[]) => { stdout: string, stderr: string }} runHubTool runs the hub tool in the reader's clone
  * @param {string} firstWriterId
- * @param {NodeJS.ProcessEnv} env
  * @returns {string}
  */
-function buildOutputPrompt(cloneDir, firstWriterId, env, pinnedHubTool) {
+function buildOutputPrompt(runHubTool, firstWriterId) {
   /**
    * @param {string[]} args
    * @returns {string}
    */
   const hub = (args) => {
-    const ran = runSync([process.execPath, pinnedHubTool, ...args], { cwd: cloneDir, env: { ...env, HUB_DIR: cloneDir } });
+    const ran = runHubTool(args);
     return [ran.stdout, ran.stderr].filter(Boolean).join("\n").trim();
   };
   const syncOut = hub(["sync"]);

@@ -51,9 +51,9 @@ where the hub and clones are made, and `--keep` keeps that folder.
 
 When an agent commits but cannot push, or works on a side branch, the
 harness merges and pushes for it in a clone of its own: it fetches the
-agent's branches there, merges there, and pushes from there. It never
-runs git in a clone once an agent has written to it, and the agent's
-clone is left exactly as the agent left it. Before an agent's first
+agent's branches there, merges there, and pushes from there. Apart from
+that fetch it never runs git in a clone once that clone's agent has had
+a turn, and the clone is left exactly as it was. Before an agent's first
 run in its clone the harness does run git there: making the clone,
 `hub me` and the commit identity for a writer, pointing a reader's push
 address at a folder that does not exist, bringing a reader's
@@ -65,9 +65,9 @@ another turn added to the hub never counts against the clone's owner.
 The harness counts a merge only once those commits are really in
 origin, and it never rescues uncommitted files. Every agent's turns
 point git at a global config file of its own and the harness's own
-calls at another, but all of them are files in the run folder, and the receiving side of
-an agent's push runs with that agent's global file; origin's own
-config names origin's hooks folder for that reason.
+calls at another, but all of them are files in the run folder, and the
+receiving side of an agent's push runs with that agent's global file;
+origin's own config names origin's hooks folder for that reason.
 
 Each agent runs in its own process group, and the group is stopped when
 its turn ends. A process that left the group is not found that way.
@@ -95,12 +95,13 @@ fails the run without failing any writer. Only a regular file can be
 an event: a link or a submodule at an event file's path is rejected
 for the turn that added it. A valid event whose `by` is not the turn's
 writer is rejected for that turn too, and the result says whose name
-was used. What the judge reads in a clone stays inside the clone: a
-link in place of `events/` is itself the failure, a link in place of
-the clone folder itself is the failure too, and a worktree record
-counts only when it points inside the clone. Changing a file outside
-`events/` (say `team.json` or the hub tool itself) is a contract
-problem for the writer who changed it.
+was used. The judge does not follow links out of a clone's event files:
+a link in place of `events/` is itself the failure, and a worktree
+record counts only when it points inside the clone. A clone folder that
+is no longer the real folder the harness made is the failure too, for a
+writer in `contract` and for a reader in `reader` (see "The limits").
+Changing a file outside `events/` (say `team.json` or the hub tool
+itself) is a contract problem for the writer who changed it.
 
 ## How to add an agent
 
@@ -128,6 +129,23 @@ that file is gitignored, because real commands are machine specific.
 
 ## The limits
 
+The harness judges a team of agents that mean well, on a mock hub. It is
+not a sandbox for an agent that attacks its teammates or the machine, and
+it should only ever run in a throwaway folder.
+
+What it does guard against: it never works in a clone folder that is not
+the real folder it made. When a clone's path is gone, is a link, or leads
+through one, the harness runs nothing and reads nothing there, the agent
+whose folder it is gets no further turn and fails with the line "the
+clone folder is a link", and the result does not say who replaced it,
+because the harness cannot tell.
+
+What it does not guard against, and its other limits:
+
+- An honest writer can still be failed for its own file when a teammate's push changes how that file is checked out: a file turned into a submodule entry, attributes pushed after a branch, or a case twin on a disk that folds case.
+- A writer can drop a file into a teammate's clone folder, and the teammate then fails `contract` for it.
+- An agent runs with the user's rights and can do anything on the machine that the user can.
+- The guard looks at the path of an agent's clone folder just before each use. It does not look for a `.git` inside a clone that leads to another repository, for a link in place of one of the harness's own folders in the run folder (such as `rescue` or `origin.git`), or for a swap made by a leftover process while a command runs.
 - A mock team and a mock event only; no real names or accounts.
 - No agent is handed a credential; agents get a clone, an identity, and the hub tool.
 - A wrapper around an agent that drops environment variables named like a token takes the turn's token away from the agent's own pushes. Origin then refuses them, the harness pushes the commits afterwards, and the result reads "the harness pushed its commits" for an agent that did push.

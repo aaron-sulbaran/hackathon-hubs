@@ -7,6 +7,7 @@ import { runSync } from "./util.mjs";
 
 const SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 const ALLOWED_OUTSIDE_EVENTS = ["kb/", "design/review/"];
+const CLONE_IS_A_LINK = "the clone folder is a link";
 
 /**
  * @param {any} event
@@ -138,14 +139,11 @@ function cloneFolders(cloneDir) {
  * @param {{ cwd: string, env: NodeJS.ProcessEnv } | null} harnessGit
  * @param {string} refPrefix
  * @param {Set<string>} addedByOthers paths that turns other than the owner's added
+ * @param {(cloneDir: string) => boolean} isRealCloneFolder
  * @returns {string[]}
  */
-function uncommittedFailures(cloneDir, harnessGit, refPrefix, addedByOthers) {
-  try {
-    if (lstatSync(cloneDir).isSymbolicLink()) return ["the clone folder is a link"];
-  } catch {
-    // No clone folder there; the walk below finds nothing.
-  }
+function uncommittedFailures(cloneDir, harnessGit, refPrefix, addedByOthers, isRealCloneFolder) {
+  if (!isRealCloneFolder(cloneDir)) return [CLONE_IS_A_LINK];
   if (!harnessGit) return [];
   const refsListed = gitHarness(harnessGit, ["for-each-ref", "--format=%(refname)", refPrefix]);
   const refs = refsListed.ok ? refsListed.stdout.split("\n").map((line) => line.trim()).filter(Boolean) : [];
@@ -166,6 +164,8 @@ function uncommittedFailures(cloneDir, harnessGit, refPrefix, addedByOthers) {
   /** @type {Set<string>} */
   const onDisk = new Set();
   let eventsIsLink = false;
+  // The git calls above took a while; every read in the clone comes after this line.
+  if (!isRealCloneFolder(cloneDir)) return [CLONE_IS_A_LINK];
   for (const folder of cloneFolders(cloneDir)) {
     const eventsRoot = join(folder, "events");
     try {
@@ -245,7 +245,8 @@ function authorFailures(originGit, person, ranges) {
  *   teamIds: string[],
  *   secrets: { port: string, page: string, pages: string[] },
  *   writers: { person: string, cloneDir: string, help: { pushedByHarness: boolean, mergedBranches: string[] }, agentPushed?: boolean, rescueFailures?: string[], commitsLeft?: number | null, fetchedPrefix: string }[],
- *   readers: { person: string, output: string }[],
+ *   readers: { person: string, cloneDir: string, output: string }[],
+ *   isRealCloneFolder: (cloneDir: string) => boolean,
  *   turns: { person: string, role: string, before: string | null, after: string | null }[],
  *   originGit: { gitDirArgs: string[], env: NodeJS.ProcessEnv },
  *   harnessGit: { cwd: string, env: NodeJS.ProcessEnv } | null,
@@ -433,7 +434,7 @@ export function runChecks(input) {
     failures.push(...authorFailures(input.originGit, person, myRanges));
     const otherTurns = turnData.filter((turn) => !myTurns.includes(turn));
     const addedByOthers = new Set(otherTurns.flatMap((turn) => turn.entries).filter((entry) => entry.status.startsWith("A")).map((entry) => entry.path));
-    failures.push(...uncommittedFailures(writer.cloneDir, input.harnessGit, writer.fetchedPrefix, addedByOthers));
+    failures.push(...uncommittedFailures(writer.cloneDir, input.harnessGit, writer.fetchedPrefix, addedByOthers, input.isRealCloneFolder));
     const uniqueFailures = [...new Set(failures)];
     checks.push({
       id: "contract",
@@ -460,6 +461,10 @@ export function runChecks(input) {
   /** @type {Map<string, any[]>} */
   const readerChecks = new Map();
   for (const reader of input.readers) {
+    if (!input.isRealCloneFolder(reader.cloneDir)) {
+      readerChecks.set(reader.person, [{ id: "reader", ok: false, evidence: CLONE_IS_A_LINK }]);
+      continue;
+    }
     const output = String(reader.output ?? "");
     const hasPort = input.secrets.port ? new RegExp(`(?<!\\d)${input.secrets.port}(?!\\d)`, "u").test(output) : false;
     const hasPage = input.secrets.page ? output.toLowerCase().includes(input.secrets.page.toLowerCase()) : false;
