@@ -77,9 +77,9 @@ None that differ from the obvious yet.
 - A stale `template/.next` after routes move breaks `pnpm typecheck` (missing modules): delete it and rerun.
 - Every board page that shows team data lives under `template/app/(hub)/`, whose layout checks the unlock cookie; a route handler that serves team data calls `requestAllowed` from `lib/web/gate.ts`.
 - The shipped Claude Code hooks and `pulse --auto` act only in a real hub (`hub.repo` set, its own git repo, origin matches); here they do nothing. Run by hand in `template/` here, the tool refuses to sync or post: a hub is its own repo.
-- Pull requests land by fast-forward from a local clone (`git switch main`, `git merge --ff-only <branch>`, `git push origin main` through the hook); GitHub records them as merged. Never the merge button: it commits under whatever email the account picks.
+- Pull requests land by fast-forward from a local clone (`git switch main`, `git merge --ff-only <branch>`, `git push origin main` through the hook); GitHub shows them merged. Never the merge button: it picks the commit email.
 - Worktree agents are cut from `origin/main`, not local main: push main before dispatching one.
-- An outside builder's sandbox has no listening sockets and no pseudo-terminal: run `tests/hub/setup-test.mjs` yourself before trusting its green.
+- A builder's green is not yours: its sandbox has no listening sockets or pseudo-terminal, and CI is Linux. Run the tool tests on a Mac (its temp folder is a link) before landing.
 - Never run `./hub setup` or the scaffolder here without `--dry-run`, or `--skip-github --skip-vercel --skip-tokens`: with `gh` and `vercel` logged in, a plain run creates a real repo and a real deploy.
 - Setup is proven for real for one person only. Unproven: invites to others, `--tokens`, git without a GitHub credential helper.
 - Setup prints the unlock link only on a terminal without `--yes`; otherwise it writes it to the gitignored 0600 `.hub-owner.local` and prints that path. `--print-link` forces printing (tests use it).
@@ -106,4 +106,4 @@ None that differ from the obvious yet.
 - `docs/` playbook, how it works, `proposals/`; `evals/results/` eval runs written down
 - `.github/` CI and issue forms
 
-Last verified: 2026-12-31 at ec8f345
+Last verified: 2026-12-31 at 000a259
