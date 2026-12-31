@@ -80,7 +80,7 @@ None that differ from the obvious yet.
 - Pull requests land by fast-forward from a local clone (`git switch main`, `git merge --ff-only <branch>`, `git push origin main` through the hook); GitHub shows them merged. Never the merge button: it picks the commit email.
 - Worktree agents are cut from `origin/main`, not local main: push main before dispatching one.
 - A builder's green is not yours: its sandbox has no listening sockets or pseudo-terminal, and CI is Linux. Run the tool tests on a Mac (its temp folder is a link) before landing.
-- Never run `./hub setup` or the scaffolder here without `--dry-run`, or `--skip-github --skip-vercel --skip-tokens`: with `gh` and `vercel` logged in, a plain run creates a real repo and a real deploy.
+- Never run `./hub setup` or the scaffolder here without `--dry-run`, or `--skip-github --skip-vercel --skip-tokens`: with `gh` and `vercel` logged in, a yes or `--yes` creates a real repo and a real deploy.
 - Setup is proven for real for one person only. Unproven: invites to others, `--tokens`, git without a GitHub credential helper.
 - Setup prints the unlock link only on a terminal without `--yes`; otherwise it writes it to the gitignored 0600 `.hub-owner.local` and prints that path. `--print-link` forces printing.
 - The board reads `hub.basePath`, `event.timezone` and the repo fallback at build time (`template/next.config.ts`): changing them needs a redeploy. Names and dates are read at run time.
@@ -105,4 +105,4 @@ None that differ from the obvious yet.
 - `scripts/` the scrub check; `.githooks/` its pre-push hook; `.github/` CI
 - `docs/` playbook, how it works, `proposals/`; `evals/results/` eval runs
 
-Last verified: 2026-12-31 at 7518106
+Last verified: 2026-12-31 at 07e9d83
