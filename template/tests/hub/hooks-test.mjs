@@ -3,7 +3,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,6 +79,55 @@ test('installer writes marked git hooks, keeps a foreign hook, and is idempotent
   const second = install();
   assert.match(second.stdout, /post-commit, pre-push/);
   assert.ok(existsSync(join(project, '.claude', 'settings.local.json')));
+});
+
+test("the installer keeps a person's own Claude Code hooks and the settings file's mode, on install and on uninstall", () => {
+  const other = join(root, 'proj-own-hooks');
+  mkdirSync(join(other, '.claude'), { recursive: true });
+  ok(['init', '-q', '-b', 'main'], other);
+  const settingsPath = join(other, '.claude', 'settings.local.json');
+  const mine = { type: 'command', command: 'echo mine' };
+  // The person added their own hook to the group the hub installed earlier, and has one group of their own.
+  const before = {
+    permissions: { allow: ['Bash(ls:*)'] },
+    hooks: {
+      SessionStart: [
+        { matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: `node "${join(hubClone, 'scripts', 'hooks', 'session-start.mjs')}"`, timeout: 45 }, mine] },
+      ],
+      Stop: [{ hooks: [mine] }],
+    },
+  };
+  writeFileSync(settingsPath, JSON.stringify(before, null, 2) + '\n');
+  chmodSync(settingsPath, 0o600);
+
+  const run = (...flags) => spawnSync(process.execPath, [join(hubClone, 'scripts', 'install-hooks.mjs'), other, ...flags], { encoding: 'utf8', env });
+  const read = () => JSON.parse(readFileSync(settingsPath, 'utf8'));
+  const count = (settings, needle) =>
+    Object.values(settings.hooks ?? {})
+      .flat()
+      .flatMap((group) => group.hooks.map((hook) => hook.command))
+      .filter((command) => command.includes(needle)).length;
+
+  const installed = run();
+  assert.equal(installed.status, 0, installed.stderr);
+  let settings = read();
+  assert.equal(count(settings, 'echo mine'), 2, "both of the person's hooks are still there");
+  for (const script of ['session-start.mjs', 'prompt-sync.mjs', 'stop-check.mjs']) assert.equal(count(settings, `scripts/hooks/${script}`), 1, `${script} is installed once`);
+  assert.deepEqual(settings.permissions, before.permissions);
+  assert.equal(statSync(settingsPath).mode & 0o777, 0o600, 'the file is still private');
+
+  assert.equal(run().status, 0);
+  settings = read();
+  assert.equal(count(settings, 'echo mine'), 2, 'twice is the same as once');
+  assert.equal(count(settings, 'scripts/hooks/'), 3);
+
+  const removed = run('--uninstall');
+  assert.equal(removed.status, 0, removed.stderr);
+  settings = read();
+  assert.equal(count(settings, 'scripts/hooks/'), 0);
+  assert.equal(count(settings, 'echo mine'), 2, "uninstall leaves the person's hooks");
+  assert.deepEqual(settings.permissions, before.permissions);
+  assert.equal(statSync(settingsPath).mode & 0o777, 0o600);
 });
 
 test('a commit returns at once, and pre-push refuses a bot identity with the exact fix, then lets the fixed commit through', () => {
