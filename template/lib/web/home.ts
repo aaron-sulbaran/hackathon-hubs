@@ -417,7 +417,7 @@ export function cableAt(index: number): Cable | null {
 
 export interface HomePerson {
   id: string;
-  /** First name. */
+  /** What the person is called where somebody picks a name: see `nameToPick`. */
   name: string;
   state: PersonStateName;
   /** "Working, 12 min" */
