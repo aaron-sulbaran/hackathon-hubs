@@ -244,6 +244,12 @@ export async function main(argv = process.argv.slice(2)) {
     return setup.status || 1;
   }
 
+  // Setup only printed its own help: nothing ran, so say how to run it.
+  if (opts.setupArgs.includes("--help") || opts.setupArgs.includes("-h")) {
+    console.log(`\nNext: ${resume}`);
+    return 0;
+  }
+
   // A dry run of setup printed a plan and created nothing outside this folder.
   if (opts.setupArgs.includes("--dry-run")) {
     console.log(

@@ -273,6 +273,7 @@ describe("git and setup", () => {
     assert.equal(result.status, 0, result.stderr);
     const argv = JSON.parse(readFileSync(join(target, "setup-argv.json"), "utf8"));
     assert.deepEqual(argv, ["--yes", "--name", "Sample Hackathon"]);
+    assert.ok(result.stdout.includes(`Your hub is ready in ${shellPath(target)}.`), result.stdout);
   });
 
   test("flags before -- are not passed to setup", () => {
@@ -280,13 +281,6 @@ describe("git and setup", () => {
     const result = run(["--yes", target, "--template-dir", fixture, "--no-git"]);
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(readFileSync(join(target, "setup-argv.json"), "utf8")), []);
-  });
-
-  test("after a full setup, says the hub is ready", () => {
-    const target = freshDir("hub");
-    const result = run([target, "--template-dir", fixture, "--no-git", "--", "--yes"]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(result.stdout.includes(`Your hub is ready in ${target}.`), result.stdout);
   });
 
   test("after a dry run of setup, says it was only the plan and how to go ahead", () => {
@@ -299,11 +293,22 @@ describe("git and setup", () => {
     assert.doesNotMatch(result.stdout, /the message setup printed/);
     const ending = [
       "That was only the plan. There is no repo, no invite and no board yet.",
-      `The folder ${target} is on your computer. To go ahead:`,
-      `  cd ${target} && ./hub setup`,
+      `The folder ${shellPath(target)} is on your computer. To go ahead:`,
+      `  cd ${shellPath(target)} && ./hub setup`,
       "Changed your mind? Delete the folder.",
     ].join("\n");
     assert.ok(result.stdout.trimEnd().endsWith(ending), result.stdout);
+  });
+
+  test("after setup only printed its help, adds no ending of its own", () => {
+    for (const flags of [["--help"], ["-h"], ["--dry-run", "--help"]]) {
+      const target = freshDir("hub");
+      const result = run([target, "--template-dir", fixture, "--no-git", "--", ...flags]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stdout, /Your hub is ready/, flags.join(" "));
+      assert.doesNotMatch(result.stdout, /only the plan/, flags.join(" "));
+      assert.ok(result.stdout.trimEnd().endsWith(`Next: cd ${shellPath(target)} && ./hub setup`), result.stdout);
+    }
   });
 
   test("when setup fails, says how to resume and exits non-zero", () => {
