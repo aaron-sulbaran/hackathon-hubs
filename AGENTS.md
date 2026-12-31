@@ -51,7 +51,7 @@ The maintainer's global rules apply. None specific to this repo yet.
 
 ## Tooling and agents
 
-- The lead session orchestrates, on Opus since 2026-11-26 (the owner's choice); it does not do the work itself. Basic work goes to Opus or Sonnet subagents. Long running work, and work the owner will want to steer directly, goes to worktrees.
+- The lead session orchestrates, on Fable 5.2 since 2026-12-31 (the owner's choice); it does not do the work itself. It loops over two standing sessions and delegates to them: a CTO session that plans and runs the build, and a CDO session that owns design. Anything about how something looks or reads goes to the CDO, not the lead or the CTO (decided 2026-12-31). Basic work goes to subagents. Long running work, and work the owner will want to steer directly, goes to worktrees.
 
 ## Commands
 
