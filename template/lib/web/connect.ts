@@ -12,8 +12,24 @@ import type { Board, Person } from "./types";
 // (they are connected), and Copy was pressed on this device (they are waiting).
 // The line for the agent and the message for the team come from lib/hub/message.mjs,
 // the only place those words are written.
+// The types below are the final drawing's (round 2). Where a body still says
+// "round 2", it holds a placeholder so the file compiles; the words are not built yet.
 
 export type ConnectStep = "start" | "waiting" | "connected";
+
+/**
+ * Which page it is. "person": for the person chosen on this device. The other three stand where
+ * that cannot be: nobody is chosen ("who"), the hub does not know its repo ("norepo"), or the hub
+ * cannot be read just now ("unreadable"). With no repo it is "norepo", whatever else is the case.
+ */
+export type ConnectKind = "person" | "who" | "norepo" | "unreadable";
+
+/** A piece of a sentence: plain words, a link when it has `href`, a command to type when `code` is true. */
+export interface ConnectPart {
+  text: string;
+  href?: string;
+  code?: boolean;
+}
 
 export interface ConnectInput {
   board: Board;
@@ -31,36 +47,61 @@ export interface ConnectInput {
   slug: string;
   /** owner/name of the hub's repo on GitHub, or null when the board does not know it. */
   repo: string | null;
-  /** The team id of the person who set the hub up, or null. */
+  /** The team id of the person who set the hub up, or null. They have no invite to accept. */
   owner: string | null;
+  /** False when the hub could not be read just now: the board knows no team then. */
+  readable: boolean;
 }
 
 export interface ConnectView {
+  kind: ConnectKind;
+  /** "start" for every kind but "person". */
   step: ConnectStep;
+  /** "Hi Grace. Connect your agent.", "You’re connected.", "Who are you?", or "Connect your agent." */
   title: string;
-  /** The person's first name, for the flag on the plug. */
-  name: string;
-  /** Their cable, by their place on the team, as on the home page. */
+  /** The header's second line, "As Grace". Null when nobody is chosen or the hub cannot be read. */
+  as: string | null;
+  /** The id of the person chosen on this device, or null. */
+  who: string | null;
+  /** The team in its own order, for the header's list and for "Who are you?": id, first name, what they are here for. */
+  people: { id: string; name: string; focus: string | null }[];
+  /** The person's first name, for the flag on the plug. Null when nobody is chosen: the plug then has no flag. */
+  name: string | null;
+  /** Their cable, by their place on the team, as on the home page. Chalk when nobody is chosen. */
   cable: Cable;
-  /** The line for this person's agent. It says who they are: never shown to, or copied for, anybody else. */
-  line: string;
-  /** What the page saves in the cookie COPIED_COOKIE when Copy is pressed: who pressed it, and the board's own time. */
-  copied: string;
-  /** Under the title while they are not connected: the key under the line, and the sentence under the box. */
-  start: { key: string; paste: string };
-  /** After Copy was pressed. `late` is the sentence after ten minutes, `open` a key to the hub for a board that cannot see the post. */
-  waiting: { big: string; lines: string[]; late: string | null; again: string; open: string | null };
-  /** Once their agent's first event arrived, else null. `team` is for the person who set the hub up. */
+  /**
+   * The line for the agent. For a person it says who they are: never shown to, or copied for, anybody else.
+   * When the hub cannot be read it names nobody. Null where no line is shown: "who" and "norepo".
+   */
+  line: string | null;
+  /** What the page saves in the cookie COPIED_COOKIE when Copy is pressed: who pressed it, and the board's own time. Null when there is nobody to remember it for. */
+  copied: string | null;
+  /** The box's key, the sentence under the box, and that sentence once the line is copied and the step stays. Null where there is no box. */
+  start: { key: string; paste: string; copied: string } | null;
+  /**
+   * After Copy was pressed; for a person it is there from the start, so the page can change step without asking the server.
+   * `said` stands under `big`: that the line is copied, or after ten minutes that nothing came.
+   * `open` is the dark key to the hub on a board that cannot see the post.
+   */
+  waiting: { big: string; said: string; lines: string[]; again: string; open: string | null } | null;
+  /**
+   * Once their agent's first event arrived, else null. `big` is null on a team of one.
+   * `team` is there while nobody else is connected: its key, the message it copies, and what stands under the key afterwards.
+   */
   connected: {
-    big: string;
+    big: string | null;
     slip: { at: string; by: string; text: string } | null;
     open: string;
     team: { key: string; message: string; copied: string; refused: string } | null;
   } | null;
-  /** The sentence at the bottom, in three parts so the middle one can be a link. */
-  trouble: { before: string; link: { label: string; href: string }; after: string };
-  /** Said when the browser does not let the page copy; the line is then shown selected. */
+  /** The lines at the bottom, each in parts so a part can be a link. None once connected, when nobody is chosen, and when the repo is not known. */
+  fine: ConnectPart[][];
+  /** Said when the browser does not let the page copy; the line is then shown selected, and the step stays. */
   refused: string;
+  /** Only for "norepo": what stands in place of the box. */
+  missing: { big: string; how: ConnectPart[] } | null;
+  /** Only for "who": what the page shows in its place when no script runs, since the names cannot be pressed then. */
+  plain: { title: string; line: string; paste: string } | null;
 }
 
 const LATE_AFTER_MS = 10 * 60_000;
@@ -84,7 +125,7 @@ function firstPostSlip(input: ConnectInput, id: string): { at: string; by: strin
 
 function connectedPart(input: ConnectInput, person: Person, repo: string): NonNullable<ConnectView["connected"]> {
   const { board, event, slug, owner } = input;
-  const part = { big: "", slip: firstPostSlip(input, person.id), open: OPEN_HUB, team: null };
+  const part: NonNullable<ConnectView["connected"]> = { big: "", slip: firstPostSlip(input, person.id), open: OPEN_HUB, team: null };
   const setUpBy = board.people.find((candidate) => candidate.id === owner);
   if (!setUpBy) return part;
   if (setUpBy.id !== person.id) return { ...part, big: `${firstName(setUpBy.name)} can see it too.` };
@@ -104,7 +145,10 @@ function connectedPart(input: ConnectInput, person: Person, repo: string): NonNu
   };
 }
 
-/** The connect screen for the person on this device. Null when nobody is chosen or the hub's repo is not known: then there is nothing true to show. */
+/**
+ * The connect screen for whoever is on this device. Round 2: it is to return a view in every case
+ * (see ConnectKind) and never null; until the body is rebuilt it still returns null where it did.
+ */
 export function connectView(input: ConnectInput): ConnectView | null {
   const { board, nowMs, who, repo, slug, seesPosts } = input;
   const index = board.people.findIndex((candidate) => candidate.id === who);
@@ -116,22 +160,31 @@ export function connectView(input: ConnectInput): ConnectView | null {
   const name = firstName(person.name);
 
   return {
+    // Round 2: kind, as, who, people, fine, missing and plain are placeholders.
+    kind: "person",
+    as: null,
+    who: null,
+    people: [],
+    fine: [],
+    missing: null,
+    plain: null,
     step: connected ? "connected" : pressedMs !== null ? "waiting" : "start",
     title: connected ? "You’re connected." : `Hi ${name}. Connect your agent.`,
     name,
     cable: cableAt(index) ?? "pink",
     line: agentLine({ repo, slug, id: person.id }),
     copied: copiedValue(person.id, nowMs),
-    start: { key: "Copy the line", paste: "Paste it into Claude Code, Cursor, Codex, or any agent that runs commands." },
+    // Round 2: `copied` is a placeholder.
+    start: { key: "Copy the line", paste: "Paste it into Claude Code, Cursor, Codex, or any agent that runs commands.", copied: "" },
     waiting: {
       big: seesPosts ? "Waiting for your agent." : "Your agent tells you when it is done.",
       lines: ["Clones the hub", "Checks your computer", "Posts that it is here"],
-      late: pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS ? "Still nothing from your agent. It may be asking you something, look there first." : null,
+      // Round 2: `said` takes this sentence's place before the ten minutes are up; the other sentence is not built yet.
+      said: pressedMs !== null && nowMs - pressedMs >= LATE_AFTER_MS ? "Still nothing from your agent. It may be asking you something, look there first." : "",
       again: "Copy the line again",
       open: seesPosts ? null : OPEN_HUB,
     },
     connected: connected ? connectedPart(input, person, repo) : null,
-    trouble: { before: "Didn’t work? Accept the ", link: { label: "GitHub invite", href: `https://github.com/${repo}` }, after: " first, then paste the line again." },
     refused: "This page couldn’t reach your clipboard. Copy the line by hand.",
   };
 }
@@ -162,7 +215,12 @@ export function isConnectPath(pathname: string): boolean {
   return pathname === "/connect";
 }
 
-/** How wide the flag on the plug is drawn for a name, in the scene's own units. */
+/** How wide the flag on the plug is drawn for a name, in the scene's own units: never under 150, never over 205. */
 export function flagWidth(name: string): number {
   return Math.max(150, 34 + name.length * 25);
+}
+
+/** The size the name is written in on the flag, in the scene's own units: 40, and smaller from the seventh letter on. Round 2: not built yet. */
+export function flagNameSize(_name: string): number {
+  return 0;
 }
