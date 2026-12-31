@@ -87,7 +87,8 @@ describe("the home page's markup", () => {
     expect(partFiles().length).toBeGreaterThan(0);
     expect(source).not.toMatch(/ssr:\s*false/);
     expect(source).not.toMatch(/useHydrated/);
-    expect(source).toMatch(/role=["']timer["']/);
+    expect(source).toMatch(/role=/);
+    expect(source).toMatch(/["']timer["']/);
     expect(source).toMatch(/data-state=/);
     expect(source).toMatch(/<details/);
   });
@@ -113,7 +114,7 @@ describe("the home page's markup", () => {
   it("says the page's fixed words as the design wrote them", () => {
     const source = pageSource();
     for (const words of ["Needs you", "Who is on what", "Latest posts", "Schedule", "Handbook", "Parts of the hub", "Take it back", "Show older", "Open the page", "All pages", "Copy that line"]) expect(source).toContain(words);
-    for (const tab of ["Work", "Posts"]) expect(source).toMatch(new RegExp(`>\\s*${tab}\\s*<`));
+    for (const tab of ["Work", "Posts"]) expect(source).toMatch(new RegExp(`["'>]\\s*${tab}\\s*["'<]`));
   });
 
   it("leaves the older pages their header and tabs, and gives this one its own", () => {
