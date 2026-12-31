@@ -380,25 +380,42 @@ describe("needs you", () => {
     }
   });
 
-  it("lists a check that is marked ready with who says so and when, until a person passes or fails it", () => {
+  it("lists a check that is marked ready with who says so and what to look for, until a person passes or fails it", () => {
     const nowMs = clockAt("02:14");
-    const added = ev(nowMs - 90 * MIN, "grace", "agent", "gate.add", "Demo runs without network", { ref: "g-demo", data: { criteria: ["Wifi off, twice"] } });
+    const add = (criteria: string[], title = "Demo runs without network") => ev(nowMs - 90 * MIN, "grace", "agent", "gate.add", title, { ref: "g-demo", data: { criteria } });
+    const added = add(["Wifi off, the whole demo", "Twice in a row."]);
     const ready = ev(nowMs - 9 * MIN, "linus", "agent", "gate.propose", "Ran it twice with the wifi off.", { agent: "cursor", ref: "g-demo" });
+    const lookFor = "Look for: Wifi off, the whole demo. Twice in a row.";
     // A check nobody has marked ready waits for nobody yet.
     expect(kinds(homeNeeds(connected(nowMs, [added])))).not.toContain("check");
-    const row = { kind: "check", id: "g-demo", sentence: "Demo runs without network is ready to check.", small: "Linus\u2019s agent says so, 2:05 AM.", field: null, keys: ["Pass", "Fail"] };
+    // The title is a sentence of its own. What the agent says it did stays off the row: the person looks at the criteria.
+    const row = { kind: "check", id: "g-demo", sentence: "Ready to check: Demo runs without network.", small: `Linus\u2019s agent says so, 2:05 AM. ${lookFor}`, field: null, keys: ["Pass", "Fail"] };
     // Only a person may pass or fail it, so it stands there for everybody, also with nobody chosen.
     for (const who of ["ada", "linus", "grace", null]) expect(homeNeeds(connected(nowMs, [added, ready], { who }))).toContainEqual(row);
     // Marked ready by a person on the board: the person says so, not an agent.
     const byHand = ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" });
-    expect(homeNeeds(connected(nowMs, [added, byHand]))).toContainEqual({ ...row, small: "Linus says so, 2:05 AM." });
+    expect(homeNeeds(connected(nowMs, [added, byHand]))).toContainEqual({ ...row, small: `Linus says so, 2:05 AM. ${lookFor}` });
     for (const verdict of ["gate.pass", "gate.fail"]) {
       expect(kinds(homeNeeds(connected(nowMs, [added, ready, ev(nowMs - 5 * MIN, "ada", "web", verdict, "Decided", { ref: "g-demo" })])))).not.toContain("check");
     }
     // Failed, then marked ready again: it waits for a person again, and the moment is the later one.
     const failed = ev(nowMs - 5 * MIN, "ada", "web", "gate.fail", "Failed: Demo runs without network", { ref: "g-demo" });
     const readyAgain = ev(nowMs - 2 * MIN, "grace", "agent", "gate.propose", "Fixed the cache.", { ref: "g-demo" });
-    expect(homeNeeds(connected(nowMs, [added, ready, failed, readyAgain]))).toContainEqual({ ...row, small: "Grace\u2019s agent says so, 2:12 AM." });
+    expect(homeNeeds(connected(nowMs, [added, ready, failed, readyAgain]))).toContainEqual({ ...row, small: `Grace\u2019s agent says so, 2:12 AM. ${lookFor}` });
+
+    const checkOf = (events: HubEvent[]) => homeNeeds(connected(nowMs, events)).find((need) => need.kind === "check");
+    // A check without criteria (older data) says only who and when. A title that ends its own sentence keeps its mark.
+    expect(checkOf([add([]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM.");
+    expect(checkOf([add([], "Does the demo run without network?"), ready])?.sentence).toBe("Ready to check: Does the demo run without network?");
+    // A criterion typed over several lines stands in one. Many long ones are cut between words, counted from "Look for:".
+    expect(checkOf([add(["Wifi off,\n  the whole demo"]), ready])?.small).toBe("Linus\u2019s agent says so, 2:05 AM. Look for: Wifi off, the whole demo.");
+    const long = ["The whole journey from the first screen to the results card with the wifi switched off", "A second run right after the first one without a reload in between", "The results card shows the store that is nearest to the hall and its opening hours"];
+    const cutSmall = checkOf([add(long), ready])?.small ?? "";
+    const said = "Linus\u2019s agent says so, 2:05 AM. ";
+    expect(cutSmall.startsWith(`${said}Look for: ${long[0]}. A second run`)).toBe(true);
+    expect(cutSmall.endsWith("\u2026")).toBe(true);
+    expect(cutSmall.slice(said.length).length).toBeLessThanOrEqual(181);
+    expect(cutSmall).not.toContain("opening hours");
   });
 
   it("asks whether the project is submitted in the last two hours, and not before", () => {
@@ -768,17 +785,23 @@ describe("what a key posts, and what stays on the page after it", () => {
     expect(takeBackPost()).toMatchObject({ type: "submission.clear" });
   });
 
-  it("passes and fails a check, and says whose agent reads it", () => {
+  it("passes and fails a check, and says which check and whose agent reads it", () => {
     const nowMs = clockAt("02:14");
     const added = ev(nowMs - 90 * MIN, "grace", "agent", "gate.add", "Demo runs without network", { ref: "g-demo", data: { criteria: ["Wifi off, twice"] } });
     const byAgent = connected(nowMs, [added, ev(nowMs - 9 * MIN, "linus", "agent", "gate.propose", "Ran it twice with the wifi off.", { ref: "g-demo" })]);
-    const byHand = connected(nowMs, [added, ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" })]);
-    const check = need("check" as HomeNeed["kind"], "g-demo", "Demo runs without network is ready to check.", ["Pass", "Fail"]);
-    expect(pressed(byAgent, check, "Pass")).toEqual({ post: { type: "gate.pass", ref: "g-demo", title: "Passed: Demo runs without network" }, said: "Passed. Linus\u2019s agent reads it before its next step." });
-    expect(pressed(byAgent, check, "Fail")).toEqual({ post: { type: "gate.fail", ref: "g-demo", title: "Failed: Demo runs without network" }, said: "Failed. Linus\u2019s agent reads it before its next step." });
-    // Marked ready by a person: no agent waits to read it.
-    expect(pressed(byHand, check, "Pass")?.said).toBe("Passed.");
-    expect(pressed(byHand, check, "Fail")?.said).toBe("Failed.");
+    const handEvent = ev(nowMs - 9 * MIN, "linus", "web", "gate.propose", "Checked by hand.", { ref: "g-demo" });
+    const byHand = connected(nowMs, [added, handEvent]);
+    const check = need("check", "g-demo", "Ready to check: Demo runs without network.", ["Pass", "Fail"]);
+    // The row is gone after the press, so the line that stays says which check.
+    expect(pressed(byAgent, check, "Pass")).toEqual({ post: { type: "gate.pass", ref: "g-demo", title: "Passed: Demo runs without network" }, said: "Passed: Demo runs without network. Linus\u2019s agent reads it before its next step." });
+    expect(pressed(byAgent, check, "Fail")).toEqual({ post: { type: "gate.fail", ref: "g-demo", title: "Failed: Demo runs without network" }, said: "Failed: Demo runs without network. Linus\u2019s agent reads it before its next step." });
+    // Marked ready by a person: no agent waits to read it, and the line reads like "Accepted: ...".
+    expect(pressed(byHand, check, "Pass")?.said).toBe("Passed: Demo runs without network");
+    expect(pressed(byHand, check, "Fail")?.said).toBe("Failed: Demo runs without network");
+    // Failed, then marked ready again by another agent: the one who marked it last reads the verdict.
+    const failed = ev(nowMs - 5 * MIN, "ada", "web", "gate.fail", "Failed: Demo runs without network", { ref: "g-demo" });
+    const again = connected(nowMs, [added, handEvent, failed, ev(nowMs - 2 * MIN, "grace", "agent", "gate.propose", "Fixed the cache.", { ref: "g-demo" })]);
+    expect(pressed(again, check, "Pass")?.said).toBe("Passed: Demo runs without network. Grace\u2019s agent reads it before its next step.");
     for (const key of ["Pass", "Fail"]) expect(sent(pressed(byAgent, check, key)?.post).error).toBeNull();
     // A check that is not on the board, and a key of another row, post nothing.
     expect(pressed(connected(nowMs, []), check, "Pass")).toBeNull();

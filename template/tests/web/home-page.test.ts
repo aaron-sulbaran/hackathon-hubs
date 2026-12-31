@@ -142,7 +142,7 @@ describe("the home page's markup", () => {
     expect(source).toMatch(/<p[^>]*className=["'{][^>]*\bsaid\b/);
     expect(source).toMatch(/role=["']status["']/);
     // Its words, and a post's title, are the data's. Typed again here they would drift.
-    for (const words of ["Marked as done.", "Unblocked. What it was waiting for", "Sent to the team.", "Marked as submitted at", "s agent: ", "Accepted: ", "Rejected: ", "Passed.", "Failed.", "Passed: ", "Failed: ", "ready to check"]) expect(source).not.toContain(words);
+    for (const words of ["Marked as done.", "Unblocked. What it was waiting for", "Sent to the team.", "Marked as submitted at", "s agent: ", "Accepted: ", "Rejected: ", "Passed: ", "Failed: ", "Ready to check", "Look for"]) expect(source).not.toContain(words);
     for (const words of ["Note for", "Reply to"]) expect(source).toContain(words);
   });
 
