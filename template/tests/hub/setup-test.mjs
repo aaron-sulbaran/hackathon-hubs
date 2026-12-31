@@ -932,7 +932,8 @@ test("output that is not a terminal never gets the unlock link; it goes to the o
   const board = await startBoard(box);
   t.after(board.close);
   // First with --yes, then without it (still not a terminal): the rerun neither prints nor rotates the key.
-  for (const [index, args] of [FULL_ARGS.filter((arg) => arg !== "--save-link"), TERMINAL_ARGS].entries()) {
+  // Both runs give the same answers, so the rerun has nothing to do in an account and nothing to ask.
+  for (const [index, args] of [[...TERMINAL_ARGS.filter((arg) => arg !== "--skip-tokens"), "--yes"], TERMINAL_ARGS].entries()) {
     const run = await runSetup(box, args);
     assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
     const key = envAdds(calls(box), "HUB_KEY")[0].stdin;
