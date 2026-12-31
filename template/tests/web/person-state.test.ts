@@ -8,10 +8,12 @@ import type { Board, HubEvent } from "@/lib/web/types";
 //   none     no event or pulse from this person's agent, ever (what setup writes does not count)
 //   done     the project is marked as submitted, and nothing from their agent since
 //   blocked  they own an item with a blocker
-//   working  their session is live and not idle, or a pulse in the last 45 minutes
+//   working  their session is live and not idle, or a post or pulse from their agent in the last
+//            45 minutes, unless that agent's last word was that its session ended
 //   quiet    connected, none of the above
-// The time beside the word is how long they have been in that state: since the item was
-// claimed, since it was blocked, since the last sign of life. Every clock here is injected.
+// The time beside the word: since the item was claimed, since it was blocked, since the last
+// sign of life. Working with no item has no time: "Connected" in the first 45 minutes after
+// their agent's first post, then "Working". Every clock here is injected.
 
 const team = { people: ["ada", "grace", "linus", "hedy"].map((id) => ({ id, name: `${id.charAt(0).toUpperCase()}${id.slice(1)} Example` })) };
 const T0 = Date.parse("2027-01-17T02:00:00-05:00");
@@ -76,8 +78,8 @@ describe("not connected", () => {
 });
 
 describe("quiet", () => {
-  it("is a connected person with no live session, no fresh pulse and no blocker, since the last sign of life", () => {
-    for (const ago of [1, 10, 46, 59]) {
+  it("is a connected person whose agent has not posted or pulsed for 45 minutes, since the last sign of life", () => {
+    for (const ago of [46, 50, 59]) {
       const state = stateAt([ev(-300, "grace", "note", "Earlier"), ev(-ago, "grace", "note", "Latest")], "grace", 0);
       expect(state).toEqual({ id: "grace", state: "quiet", words: `Quiet, ${ago} min`, sinceMs: T0 - ago * MIN, itemId: null });
     }
@@ -91,7 +93,7 @@ describe("quiet", () => {
     expect(stateAt([pulse(-4 * 24 * 60, "grace")], "grace", 0)).toMatchObject({ state: "quiet", words: "Quiet, 4 days" });
   });
 
-  it("is where an ended session and an idle session leave a person", () => {
+  it("is where an ended session leaves a person at once, and an idle session after 45 minutes", () => {
     const ended = [ev(-30, "linus", "session.start", "Deploy pipeline", { ref: "s-aaaa", data: { focus: "Deploy pipeline" } }), ev(-20, "linus", "session.end", "Done for now", { ref: "s-aaaa" })];
     expect(stateAt(ended, "linus", 0)).toMatchObject({ state: "quiet", words: "Quiet, 20 min" });
     const idle = [ev(-130, "linus", "session.start", "Deploy pipeline", { ref: "s-bbbb", data: { focus: "Deploy pipeline" } })];
@@ -104,6 +106,20 @@ describe("working", () => {
     const claimed = ev(-200, "grace", "item.add", "Filters on the search page", { ref: "t-filt", data: { owner: "grace", lane: "in_flight" } });
     for (const ago of [0, 1, 5, 20, 30, 44]) expect(stateAt([claimed, pulse(-ago, "grace")], "grace", 0).state).toBe("working");
     for (const ago of [46, 60, 120, 600]) expect(stateAt([claimed, pulse(-ago, "grace")], "grace", 0).state).toBe("quiet");
+  });
+
+  it("is a post in the last 45 minutes too, with no time while there is no item", () => {
+    for (const ago of [0, 1, 10, 44]) {
+      expect(stateAt([ev(-300, "grace", "note", "Earlier"), ev(-ago, "grace", "note", "Latest")], "grace", 0)).toEqual({ id: "grace", state: "working", words: "Working", sinceMs: null, itemId: null });
+    }
+  });
+
+  it("reads Connected in the first 45 minutes after the agent's first post, until there is an item", () => {
+    for (const ago of [0, 1, 30, 44]) {
+      expect(stateAt([ev(-ago, "grace", "note", "Connected, on Claude Code.")], "grace", 0)).toEqual({ id: "grace", state: "working", words: "Connected", sinceMs: null, itemId: null });
+    }
+    const claimed = [ev(-300, "ada", "item.add", "Filters", { ref: "t-filt" }), ev(-9, "grace", "note", "Connected, on Claude Code."), ev(-3, "grace", "item.claim", "Filters", { ref: "t-filt" })];
+    expect(stateAt(claimed, "grace", 0)).toMatchObject({ state: "working", words: "Working, 3 min", itemId: "t-filt" });
   });
 
   it("is a live session that is not idle, with no pulse at all", () => {
@@ -191,8 +207,9 @@ describe("done", () => {
     expect(stateAt(pulsed, "ada", 0).state).toBe("done");
     const posted = [...work, mark, ev(-5, "linus", "note", "Still stuck on the deploy")];
     expect(stateAt(posted, "linus", 0).state).toBe("blocked");
-    const quiet = [...work, mark, ev(-5, "ada", "note", "One more fix")];
-    expect(stateAt(quiet, "ada", 0)).toMatchObject({ state: "quiet", words: "Quiet, 5 min" });
+    const fixing = [...work, mark, ev(-5, "ada", "note", "One more fix")];
+    expect(stateAt(fixing, "ada", 0)).toMatchObject({ state: "working", words: "Working" });
+    expect(stateAt(fixing, "ada", 60)).toMatchObject({ state: "quiet", words: "Quiet, 65 min" });
   });
 
   it("is not undone by what the person types on the board afterwards", () => {
@@ -216,6 +233,10 @@ describe("done", () => {
 describe("the time beside the word", () => {
   it("reads in minutes under an hour", () => {
     for (let minutes = 1; minutes <= 59; minutes += 1) expect(durationWords(minutes * MIN)).toBe(`${minutes} min`);
+  });
+
+  it("reads just now under a minute", () => {
+    for (const ms of [0, 1, 59_999]) expect(durationWords(ms)).toBe("just now");
   });
 
   it("reads in hours after that", () => {

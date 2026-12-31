@@ -273,7 +273,7 @@ describe("who is on what", () => {
     const people = homePeople(momentInput("connecting"));
     expect(people.map((person) => [person.name, person.state, person.words, person.task, person.branch, person.file])).toEqual([
       ["Ada", "none", "Not connected", "Product and frontend", null, null],
-      ["Grace", "quiet", "Quiet, 1 min", "Backend and data", null, null],
+      ["Grace", "working", "Connected", "Backend and data", null, null],
       ["Linus", "none", "Not connected", "Hardware and infrastructure", null, null],
     ]);
   });
