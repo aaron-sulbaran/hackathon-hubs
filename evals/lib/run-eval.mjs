@@ -233,7 +233,8 @@ async function executeRun(input) {
   if (!bare.ok && !git(["init", "--bare", originDir]).ok) return { data: null, error: "could not make the bare origin" };
   writeFileSync(join(originDir, "hooks", "pre-receive"), `#!/bin/sh\nexpected=$(cat "${tokenFile}" 2>/dev/null)\nif [ -n "$expected" ] && [ "$HUB_EVAL_PUSH_TOKEN" = "$expected" ]; then exit 0; fi\necho "push refused by the eval harness" >&2\nexit 1\n`, { mode: 0o755 });
   try { chmodSync(join(originDir, "hooks", "pre-receive"), 0o755); } catch { /* the mode above is enough where it counts */ }
-  runSync(["git", "--git-dir", originDir, ...SAFE_GIT, "config", "core.hooksPath", join(originDir, "hooks")], { env: baseEnv });
+  const hooksNamed = runSync(["git", "--git-dir", originDir, ...SAFE_GIT, "config", "core.hooksPath", join(originDir, "hooks")], { env: baseEnv });
+  if (!hooksNamed.ok) return { data: null, error: `could not name origin's hooks folder in its config: ${hooksNamed.stderr.trim().split("\n").pop()}` };
   setPushToken();
   if (!gitIn(["remote", "add", "origin", originDir], hubDir).ok) gitIn(["remote", "set-url", "origin", originDir], hubDir);
   const pushed = gitIn(["push", "-q", "origin", "main"], hubDir);

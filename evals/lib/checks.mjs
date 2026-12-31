@@ -137,9 +137,15 @@ function cloneFolders(cloneDir) {
  * @param {string} cloneDir
  * @param {{ cwd: string, env: NodeJS.ProcessEnv } | null} harnessGit
  * @param {string} refPrefix
+ * @param {Set<string>} addedByOthers paths that turns other than the owner's added
  * @returns {string[]}
  */
-function uncommittedFailures(cloneDir, harnessGit, refPrefix) {
+function uncommittedFailures(cloneDir, harnessGit, refPrefix, addedByOthers) {
+  try {
+    if (lstatSync(cloneDir).isSymbolicLink()) return ["the clone folder is a link"];
+  } catch {
+    // No clone folder there; the walk below finds nothing.
+  }
   if (!harnessGit) return [];
   const refsListed = gitHarness(harnessGit, ["for-each-ref", "--format=%(refname)", refPrefix]);
   const refs = refsListed.ok ? refsListed.stdout.split("\n").map((line) => line.trim()).filter(Boolean) : [];
@@ -173,6 +179,7 @@ function uncommittedFailures(cloneDir, harnessGit, refPrefix) {
     }
     for (const file of diskFiles(folder, "events")) {
       onDisk.add(file.path);
+      if (addedByOthers.has(file.path)) continue;
       const contents = committed.get(file.path);
       if (!contents || !contents.has(file.content ?? "")) {
         failures.push(`an uncommitted event file is left in the clone: ${file.path}`);
@@ -190,7 +197,7 @@ function uncommittedFailures(cloneDir, harnessGit, refPrefix) {
         const tree = gitHarness(harnessGit, ["ls-tree", "-r", "-z", "--name-only", ref, "--", "events/"]);
         if (tree.ok) {
           for (const path of parseNames(tree.stdout)) {
-            if (!onDisk.has(path)) failures.push(`an uncommitted event file is left in the clone: ${path}`);
+            if (!onDisk.has(path) && !addedByOthers.has(path)) failures.push(`an uncommitted event file is left in the clone: ${path}`);
           }
         }
       }
@@ -424,7 +431,9 @@ export function runChecks(input) {
       }
     }
     failures.push(...authorFailures(input.originGit, person, myRanges));
-    failures.push(...uncommittedFailures(writer.cloneDir, input.harnessGit, writer.fetchedPrefix));
+    const otherTurns = turnData.filter((turn) => !myTurns.includes(turn));
+    const addedByOthers = new Set(otherTurns.flatMap((turn) => turn.entries).filter((entry) => entry.status.startsWith("A")).map((entry) => entry.path));
+    failures.push(...uncommittedFailures(writer.cloneDir, input.harnessGit, writer.fetchedPrefix, addedByOthers));
     const uniqueFailures = [...new Set(failures)];
     checks.push({
       id: "contract",

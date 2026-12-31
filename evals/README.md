@@ -55,15 +55,17 @@ agent's branches there, merges there, and pushes from there. It never
 runs git in a clone once an agent has written to it, and the agent's
 clone is left exactly as the agent left it. Before an agent's first
 run in its clone the harness does run git there: making the clone,
-`hub me` and the commit identity for a writer, bringing a reader's
+`hub me` and the commit identity for a writer, pointing a reader's push
+address at a folder that does not exist, bringing a reader's
 folder up to origin, and, for a reader that is handed the tool's
 output, the hub tool's `sync`, `status`, `feed` and `show` in that
 reader's clone. Uncommitted files under `events/` are found by reading
-the clone's folders against the commits fetched from it. The harness
-counts a merge only once those commits are really in origin, and it
-never rescues uncommitted files. Every agent's turns point git at a
-global config file of its own and the harness's own calls at another,
-but all of them are files in the run folder, and the receiving side of
+the clone's folders against the commits fetched from it; a path that
+another turn added to the hub never counts against the clone's owner.
+The harness counts a merge only once those commits are really in
+origin, and it never rescues uncommitted files. Every agent's turns
+point git at a global config file of its own and the harness's own
+calls at another, but all of them are files in the run folder, and the receiving side of
 an agent's push runs with that agent's global file; origin's own
 config names origin's hooks folder for that reason.
 
@@ -74,9 +76,12 @@ token. The token sits in a file inside the run folder, and origin is a
 folder on the same disk that an agent could write to directly, so a
 process that reads that file, or writes into origin on disk, is not
 stopped, and a push that lands counts against the turn it lands in.
-A reader may not
-change origin; if its turn does, its own check fails and the result
-says which files changed.
+An agent can also name its own receiving program for a push, with git's
+`--receive-pack` option or with `remote.origin.receivepack` in
+configuration it controls, and that program can run without origin's
+hook. Such a push lands without the token and counts against the turn
+it lands in. A reader may not change origin; if its turn does, its own
+check fails and the result says which files changed.
 
 Judging never runs code an agent pushed. Events are read from git
 history turn by turn and checked with the hub's own schema code from
@@ -91,8 +96,9 @@ an event: a link or a submodule at an event file's path is rejected
 for the turn that added it. A valid event whose `by` is not the turn's
 writer is rejected for that turn too, and the result says whose name
 was used. What the judge reads in a clone stays inside the clone: a
-link in place of `events/` is itself the failure, and a worktree
-record counts only when it points inside the clone. Changing a file outside
+link in place of `events/` is itself the failure, a link in place of
+the clone folder itself is the failure too, and a worktree record
+counts only when it points inside the clone. Changing a file outside
 `events/` (say `team.json` or the hub tool itself) is a contract
 problem for the writer who changed it.
 
