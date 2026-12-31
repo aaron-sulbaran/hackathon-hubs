@@ -146,7 +146,7 @@ html:has(.hub) { scroll-behavior: smooth; }
 .hub #list:has(+ details[open]) > .need:last-child { border-bottom: 1px solid var(--line); padding-bottom: 18px; }
 .hub #feed:has(+ details[open]) > li:last-child { border-bottom: 1px solid var(--line); }
 /* The quiet line that says the board cannot save, between the heading and the list. */
-.hub #needs > .meta { margin-top: 12px; }
+.hub #needs > .meta, .hub #needs > noscript > .meta { margin-top: 12px; }
 
 /* "As Ada" in the header: the line opens the list of people under it, over the page. */
 .hub .bar .who-us > span { position: relative; }
@@ -167,7 +167,15 @@ html:has(.hub) { scroll-behavior: smooth; }
 .hub .plain:disabled { color: var(--quiet); text-decoration: none; cursor: default; }
 .hub .field:disabled, .hub .field:disabled:hover { background: none; border-color: var(--line); color: var(--quiet); }
 /* Without a script a key and a field do nothing, so they are not shown. */
-@media (scripting: none) { .hub button, .hub .note { display: none; } }
+@media (scripting: none) {
+  /* !important: a key has a display of its own that would win. A link that looks like a key stays, it works. */
+  .hub button, .hub .note { display: none !important; }
+  /* Choosing a person needs a script too: "As Ada" stays as words that do not open, and a question nobody can answer is not asked.
+     A hidden line cannot take the focus, and its words are shown again. */
+  .hub .bar .who-us summary { visibility: hidden; pointer-events: none; }
+  .hub .bar .who-us summary small { visibility: visible; }
+  .hub .bar .who-us .rows, .hub .bar .who-us .nobody { display: none; }
+}
 
 @media (max-width: 1080px) and (min-width: 761px) { .hub .bar { flex-wrap: wrap; gap: 6px 24px; } .hub .bar nav { order: 3; width: 100%; margin-left: -12px; } }
 @media (max-width: 980px) { .hub .grid { background: none; } .hub .grid > section, .hub .grid > #work, .hub .grid > #schedule, .hub .grid.early > #schedule { float: none; width: auto; } .hub .grid > section + section { border-top: 1px solid var(--line); } }

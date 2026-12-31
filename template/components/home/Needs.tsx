@@ -77,7 +77,13 @@ export function Needs({ input, needs, error, configError, writesOff }: { input: 
         </h2>
       </div>
       <SaidLine />
-      {writesOff !== null && <p className="meta">{CANNOT_SAVE}</p>}
+      {writesOff !== null ? (
+        <p className="meta">{CANNOT_SAVE}</p>
+      ) : (
+        <noscript>
+          <p className="meta">{CANNOT_SAVE}</p>
+        </noscript>
+      )}
       <ul id="list">
         {error !== null && <WrongRow sentence={CANNOT_READ} reason={error} />}
         {configError !== null && <WrongRow sentence={CONFIG_MISTAKE} reason={configError} />}

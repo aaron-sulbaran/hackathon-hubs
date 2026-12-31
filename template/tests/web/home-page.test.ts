@@ -198,6 +198,18 @@ describe("the home page's markup", () => {
     expect(who).toMatch(/try\s*\{[^}]*decodeURIComponent/);
   });
 
+  it("shows no key, no field and no list of names in a browser without scripts, and says why", () => {
+    const styles = read(STYLES);
+    const noScript = styles.slice(styles.indexOf("@media (scripting: none)"));
+    // A key has a display of its own, so the rule has to win over it.
+    expect(noScript).toMatch(/\.hub button, \.hub \.note \{ display: none !important; \}/);
+    // Choosing a person needs a script: the header's line stays as words and does not open.
+    expect(noScript).toMatch(/\.who-us summary \{[^}]*pointer-events: none/);
+    expect(noScript).toMatch(/\.who-us \.rows[^{]*\{ display: none; \}/);
+    // The sentence that says the board cannot save stands there too, for a reader without scripts.
+    expect(read(`${PARTS}/Needs.tsx`)).toMatch(/<noscript>\s*<p className="meta">\{CANNOT_SAVE\}<\/p>\s*<\/noscript>/);
+  });
+
   it("is plain to a screen reader where a script changes it", () => {
     // The line for a save that failed sits in a region that is always there, so its arrival is announced.
     // (The line that stays after a press is different: it takes the focus when it speaks.)

@@ -65,6 +65,7 @@ export function WhoLine({ line, who, people }: { line: string; who: string | nul
   return (
     <details
       ref={list}
+      className={who === null ? "nobody" : undefined}
       onToggle={(event) => {
         if (event.currentTarget.open) return;
         setPickerOpen(false);
