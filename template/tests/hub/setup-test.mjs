@@ -270,7 +270,7 @@ test("the list of what setup does in your accounts holds only what will really h
     "         everyone has to open the new unlock link",
   ]);
   assert.deepEqual(accountActions(planFacts({ ...finished, pendingNewKey: true })), [
-    "Vercel   deploys sample-hackathon-hub again",
+    "Vercel   deploys sample-hackathon-hub again with its new key",
     "         everyone has to open the new unlock link",
   ]);
   // A first run that stopped at the key, or at the deploy: there is no board yet, so nothing is new and nothing
@@ -1391,7 +1391,9 @@ test("someone the list did not name is not invited, also when a lookup fails bet
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
   assert.equal(accountListOf(run.stdout), accountList("GitHub   pushes this folder to ada-gh/sample-hackathon-hub"));
   assert.deepEqual(accountCalls(calls(box).slice(from)).map((call) => call.args.slice(0, 3).join(" ")).filter((call) => call.startsWith("api -X PUT")), []);
-  for (const login of ["grace-gh", "linus-gh"]) assert.ok(run.stdout.includes(`  ${login}: not invited, the list above did not name them. Run ./hub setup again.`), run.stdout);
+  for (const login of ["grace-gh", "linus-gh"]) assert.ok(run.stdout.includes(`  ${login}: setup could not tell if they are invited, so it sent nothing. Run ./hub setup again.`), run.stdout);
+  // They may be invited already, or the next run invites them: the team's message keeps the step that says to accept.
+  assert.match(run.stdout, /Accept the GitHub invite to ada-gh\/sample-hackathon-hub/, run.stdout);
 });
 
 test("for the same flags on the same folder, the dry run lists what the real run lists", async () => {
@@ -1484,7 +1486,7 @@ test("whatever a run does in an account is on its list and in its dry run, and n
       what: "a key that is on Vercel already and waits for its deploy",
       earlier: { tools: both }, tools: both,
       prepare: (box) => { keyWaits(box); editState(box, (state) => { state.pendingKeySet = true; }); },
-      list: accountList("Vercel   deploys sample-hackathon-hub again", "         everyone has to open the new unlock link"),
+      list: accountList("Vercel   deploys sample-hackathon-hub again with its new key", "         everyone has to open the new unlock link"),
     },
     {
       what: "a folder linked by hand, with another project name on record",
@@ -1494,6 +1496,15 @@ test("whatever a run does in an account is on its list and in its dry run, and n
         writeFileSync(join(box.hubDir, ".vercel", "project.json"), JSON.stringify({ projectName: "sample-hackathon-hub" }));
       },
       list: accountList("Vercel   deploys sample-hackathon-hub again"),
+    },
+    {
+      what: "a folder linked by hand, with no project name on record anywhere",
+      earlier: { tools: both }, tools: both, flags: ["--deploy", "--yes", "--vercel-project", "a-name-from-the-flag"],
+      prepare: (box) => {
+        editState(box, (state) => { delete state.vercelProject; });
+        writeFileSync(join(box.hubDir, ".vercel", "project.json"), JSON.stringify({ projectId: "prj_linked_by_hand" }));
+      },
+      list: accountList("Vercel   deploys this folder's project again"),
     },
     {
       what: "a finished hub whose folder lost its link to the project",
@@ -1541,7 +1552,7 @@ test("whatever a run does in an account is on its list and in its dry run, and n
         ["pushes this folder", says(/pushes this folder to /), pushedMain(box, remote) !== mainBefore],
         ["creates the Vercel project", says(/^Vercel   creates the project /), done(/^vercel project create /)],
         ["takes over an existing Vercel project", says(/your existing project /), done(/^vercel link /) && !done(/^vercel project create /)],
-        ["sets the key", says(/\bkey\b/), done(/^vercel env add HUB_KEY /)],
+        ["sets the key", says(/\bsets (?:the|its|a new) key\b/), done(/^vercel env add HUB_KEY /)],
         ["deploys", says(/^Vercel .*\bdeploys\b/), done(/^vercel deploy /)],
         ["saves the token", says(/saves the GitHub tokens? from /), done(/^vercel env add HUB_(READ|WRITE)_TOKEN /)],
       ];
