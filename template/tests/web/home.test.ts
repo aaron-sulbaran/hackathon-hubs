@@ -564,7 +564,7 @@ describe("what a key posts, and what stays on the page after it", () => {
     const blocked = need("blocked", "t-depl", "Linus is blocked on Deploy the demo build. Needs the hosting account owner to add the project.", ["Mark as done"]);
     const result = pressed(momentInput("blocked"), blocked, "Mark as done");
     expect(result).toEqual({ post: { type: "item.update", ref: "t-depl", title: "Unblocked. What it was waiting for is done.", data: { lane: "in_flight" } }, said: "Marked as done. Linus\u2019s agent reads it before its next step." });
-    expect(sent(result?.post ?? { type: "", title: "" }).error).toBeUndefined();
+    expect(sent(result?.post ?? { type: "", title: "" }).error).toBeNull();
   });
 
   it("sends an answer, accepts and rejects a decision, and marks the project", () => {
@@ -575,7 +575,7 @@ describe("what a key posts, and what stays on the page after it", () => {
     const decision = need("decision", "d-edge", "Run the model on the device", ["Accept", "Reject"]);
     expect(pressed(connected(nowMs, [proposed]), decision, "Accept")).toEqual({ post: { type: "decision.accept", ref: "d-edge", title: "Accepted: Run the model on the device" }, said: "Accepted: Run the model on the device" });
     expect(pressed(connected(nowMs, [proposed]), decision, "Reject")).toEqual({ post: { type: "decision.reject", ref: "d-edge", title: "Rejected: Run the model on the device" }, said: "Rejected: Run the model on the device" });
-    for (const result of [pressed(momentInput("blocked"), question, "Send", "Ada presents"), pressed(connected(nowMs, [proposed]), decision, "Accept"), pressed(connected(nowMs, [proposed]), decision, "Reject")]) expect(sent(result?.post ?? { type: "", title: "" }).error).toBeUndefined();
+    for (const result of [pressed(momentInput("blocked"), question, "Send", "Ada presents"), pressed(connected(nowMs, [proposed]), decision, "Accept"), pressed(connected(nowMs, [proposed]), decision, "Reject")]) expect(sent(result?.post ?? { type: "", title: "" }).error).toBeNull();
 
     const submitted = need("submitted", "submitted", "Is the project submitted?", ["Mark as submitted"]);
     expect(pressed(bare(clockAt("08:41")), submitted, "Mark as submitted")).toMatchObject({ post: { type: "submission.mark" }, said: "Marked as submitted at 8:41 AM." });
@@ -593,7 +593,7 @@ describe("what a key posts, and what stays on the page after it", () => {
     expect(agentNotePost("Linus", "Try the preview project first")).toEqual({ type: "note", title: "For Linus\u2019s agent: Try the preview project first" });
     expect(replyPost({ name: "Linus", ref: "t-depl" }, "Use the preview project for now")).toEqual({ type: "comment", ref: "t-depl", title: "Use the preview project for now" });
     expect(replyPost({ name: "Linus", ref: null }, "Nice, thank you")).toEqual({ type: "note", title: "To Linus: Nice, thank you" });
-    for (const post of [agentNotePost("Linus", "Try the preview project first"), replyPost({ name: "Linus", ref: "t-depl" }, "Use the preview project for now"), replyPost({ name: "Linus", ref: null }, "Nice, thank you")]) expect(sent(post).error).toBeUndefined();
+    for (const post of [agentNotePost("Linus", "Try the preview project first"), replyPost({ name: "Linus", ref: "t-depl" }, "Use the preview project for now"), replyPost({ name: "Linus", ref: null }, "Nice, thank you")]) expect(sent(post).error).toBeNull();
   });
 });
 

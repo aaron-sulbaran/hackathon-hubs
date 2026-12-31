@@ -1,11 +1,16 @@
-import type { PersonStateName } from "./person-state";
-import type { AgendaEntry } from "./playbook";
-import type { Board, KbPage } from "./types";
+import { SETUP_AGENT } from "@/lib/hub/schema.mjs";
+import { refTitle } from "./feed";
+import { formatStamp, formatTime } from "./format";
+import { firstName } from "./people";
+import { personStates, type PersonStateName } from "./person-state";
+import { finalDeadline, upcoming, type AgendaEntry } from "./playbook";
+import { latestPulses, overlapsOf, type Overlap, type Pulse } from "./pulses";
+import type { Board, Decision, HubEvent, Item, KbPage, Person, Question, Submission, Via } from "./types";
 
 // What the home page is built from: the clock, what needs a person, who is on
 // what, and the latest posts, as plain data. The page only lays it out, so the
 // same facts stand in the HTML whether or not a script ever runs.
-// Not built yet: tests/web/home.test.ts says what each function must return.
+// Every time comes from input.nowMs; nothing here reads the real clock.
 
 export interface HomeInput {
   board: Board;
@@ -19,6 +24,39 @@ export interface HomeInput {
   agenda?: AgendaEntry[];
   /** Questions the home page leaves to their own pages, by title. */
   quietQuestion?: (title: string) => boolean;
+}
+
+// ---------- words shared by more than one part ----------
+
+const MINUTE_MS = 60_000;
+const MINUTES_AN_HOUR = 60;
+const HOURS_A_DAY = 24;
+const TEAM = "team";
+
+/** How a post or a mark that did not come from an agent is signed. */
+const FROM: Record<Via, string> = { agent: "", web: "from the board", human: "by hand" };
+
+const ACCEPTED = "Accepted";
+const REJECTED = "Rejected";
+
+function nameOf(board: Board, id: string): string {
+  const person = board.people.find((candidate) => candidate.id === id);
+  return firstName(person?.name ?? id);
+}
+
+/** Ends with one full stop; text that already ends a sentence is left as it is. */
+function withFullStop(text: string): string {
+  const trimmed = text.trim();
+  return /[.?!]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+/** Every time is rounded down to the whole minute. */
+function wholeMinutes(ms: number): number {
+  return Math.floor(Math.max(0, ms) / MINUTE_MS);
+}
+
+function counted(count: number, unit: "minute" | "hour" | "day"): string {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 // ---------- the clock ----------
@@ -47,8 +85,125 @@ export interface HomeClock {
   copy: string | null;
 }
 
-export function homeClock(_input: HomeInput): HomeClock {
-  return { kind: "no-dates", title: "", titleHidden: false, big: [], label: "", timer: false, lines: [], takeBack: false, left: null, copy: null };
+interface DateAsked {
+  big: string;
+  line: string;
+  copy: string;
+}
+
+const BOTH_DATES_ASKED: DateAsked = {
+  big: "No dates yet",
+  line: "Ask your agent: add our event’s start and submission times to the hub.",
+  copy: "Add our event’s start and submission times to the hub.",
+};
+
+const DEADLINE_ASKED: DateAsked = {
+  big: "No deadline yet",
+  line: "Ask your agent: add our event’s submission time to the hub.",
+  copy: "Add our event’s submission time to the hub.",
+};
+
+const CLOSED_TITLE = "Submissions closed at";
+const UNTIL_START = "until hacking starts";
+
+// Up to here the countdown to the start counts minutes, then hours, then days.
+const COUNTS_MINUTES_UP_TO = 2 * MINUTES_AN_HOUR;
+const COUNTS_HOURS_UP_TO = 48 * MINUTES_AN_HOUR;
+
+/** A time of day in its two parts: ["9:00", "AM"]. */
+function timeParts(ms: number): string[] {
+  return formatTime(ms).split(/\s+/);
+}
+
+/** For a screen reader: "6 hours 46 minutes", "6 hours", "46 minutes". */
+function spokenDuration(minutes: number): string {
+  const hours = Math.floor(minutes / MINUTES_AN_HOUR);
+  const rest = minutes % MINUTES_AN_HOUR;
+  if (hours === 0) return counted(rest, "minute");
+  return rest === 0 ? counted(hours, "hour") : `${counted(hours, "hour")} ${counted(rest, "minute")}`;
+}
+
+/** Inside a sentence: "59 minutes", "6 h 12 min", "6 h". */
+function sentenceDuration(minutes: number): string {
+  const hours = Math.floor(minutes / MINUTES_AN_HOUR);
+  const rest = minutes % MINUTES_AN_HOUR;
+  if (hours === 0) return counted(rest, "minute");
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/** The big clock while the event runs: ["6", "h", "46", "min"], and under an hour ["46", "min"]. */
+function runningParts(minutes: number): string[] {
+  const hours = Math.floor(minutes / MINUTES_AN_HOUR);
+  const rest = String(minutes % MINUTES_AN_HOUR);
+  return hours === 0 ? [rest, "min"] : [String(hours), "h", rest, "min"];
+}
+
+function untilStart(minutes: number): { big: string[]; label: string } {
+  if (minutes <= COUNTS_MINUTES_UP_TO) return { big: [String(minutes), `min ${UNTIL_START}`], label: `${counted(minutes, "minute")} ${UNTIL_START}` };
+  const hours = Math.floor(minutes / MINUTES_AN_HOUR);
+  if (minutes <= COUNTS_HOURS_UP_TO) return { big: [String(hours), `h ${UNTIL_START}`], label: `${counted(hours, "hour")} ${UNTIL_START}` };
+  const days = Math.floor(hours / HOURS_A_DAY);
+  return { big: [String(days), `days ${UNTIL_START}`], label: `${counted(days, "day")} ${UNTIL_START}` };
+}
+
+/** The share of the event still ahead, 1 down to 0. Null without a start: then there is no bar. */
+function shareLeft(nowMs: number, startMs: number | null, deadlineMs: number): number | null {
+  if (startMs === null) return null;
+  const whole = deadlineMs - startMs;
+  if (whole <= 0) return nowMs < deadlineMs ? 1 : 0;
+  return Math.min(1, Math.max(0, (deadlineMs - nowMs) / whole));
+}
+
+function markedBy(board: Board, submission: Submission): string {
+  const name = nameOf(board, submission.by);
+  return submission.via === "agent" ? `Marked by ${name}’s agent.` : `Marked by ${name}, ${FROM[submission.via]}.`;
+}
+
+function datesAskedClock(asked: DateAsked): HomeClock {
+  return { kind: "no-dates", title: "Dates", titleHidden: true, big: [asked.big], label: asked.big, timer: false, lines: [asked.line], takeBack: false, left: null, copy: asked.copy };
+}
+
+function beforeClock(nowMs: number, startMs: number, deadlineMs: number | null): HomeClock {
+  const closes = deadlineMs === null ? "No submission time yet." : `Submissions close ${formatStamp(deadlineMs)}.`;
+  return { kind: "before", title: "Before it starts", titleHidden: true, ...untilStart(wholeMinutes(startMs - nowMs)), timer: true, lines: [`Starts ${formatStamp(startMs)}.`, closes], takeBack: false, left: 1, copy: null };
+}
+
+function submittedClock(board: Board, submission: Submission, nowMs: number, startMs: number | null, deadlineMs: number): HomeClock {
+  const markMs = Date.parse(submission.at);
+  if (markMs > deadlineMs) {
+    const line = `Marked as submitted at ${formatTime(markMs)} by ${nameOf(board, submission.by)}.`;
+    return { kind: "submitted-late", title: CLOSED_TITLE, titleHidden: false, big: timeParts(deadlineMs), label: formatTime(deadlineMs), timer: false, lines: [line], takeBack: true, left: startMs === null ? null : 0, copy: null };
+  }
+  const who = markedBy(board, submission);
+  const lines =
+    nowMs < deadlineMs
+      ? [who, `Submissions close in ${sentenceDuration(wholeMinutes(deadlineMs - nowMs))}`]
+      : [`${sentenceDuration(wholeMinutes(deadlineMs - markMs))} before the deadline.`, who];
+  return { kind: "submitted", title: "Submitted at", titleHidden: false, big: timeParts(markMs), label: formatTime(markMs), timer: false, lines, takeBack: true, left: shareLeft(nowMs, startMs, deadlineMs), copy: null };
+}
+
+function closedClock(nowMs: number, startMs: number | null, deadlineMs: number): HomeClock {
+  return { kind: "closed", title: CLOSED_TITLE, titleHidden: false, big: timeParts(deadlineMs), label: formatTime(deadlineMs), timer: false, lines: ["Nobody has marked it as submitted."], takeBack: false, left: shareLeft(nowMs, startMs, deadlineMs), copy: null };
+}
+
+function runningClock(nowMs: number, startMs: number | null, deadlineMs: number): HomeClock {
+  const minutes = wholeMinutes(deadlineMs - nowMs);
+  const closes = `Submissions close ${formatStamp(deadlineMs)}`;
+  const lines = startMs === null ? [closes] : [`Started ${formatStamp(startMs)}`, closes];
+  return { kind: "running", title: "Time left to submit", titleHidden: false, big: runningParts(minutes), label: spokenDuration(minutes), timer: true, lines, takeBack: false, left: shareLeft(nowMs, startMs, deadlineMs), copy: null };
+}
+
+export function homeClock(input: HomeInput): HomeClock {
+  const { board, nowMs, startMs, deadlineMs } = input;
+  if (deadlineMs === null) {
+    if (startMs === null) return datesAskedClock(BOTH_DATES_ASKED);
+    return nowMs < startMs ? beforeClock(nowMs, startMs, null) : datesAskedClock(DEADLINE_ASKED);
+  }
+  const submission = board.submission ?? null;
+  if (submission) return submittedClock(board, submission, nowMs, startMs, deadlineMs);
+  if (startMs !== null && nowMs < startMs) return beforeClock(nowMs, startMs, deadlineMs);
+  if (nowMs >= deadlineMs) return closedClock(nowMs, startMs, deadlineMs);
+  return runningClock(nowMs, startMs, deadlineMs);
 }
 
 // ---------- needs you ----------
@@ -67,18 +222,109 @@ export interface HomeNeed {
   keys: string[];
 }
 
-export function homeNeeds(_input: HomeInput): HomeNeed[] {
-  return [];
+const KEY = {
+  connect: "Connect my agent",
+  done: "Mark as done",
+  send: "Send",
+  accept: "Accept",
+  reject: "Reject",
+  submitted: "Mark as submitted",
+} as const;
+
+const NEEDS_SHOWN = 4;
+
+// The question about the submission is asked from two hours before the deadline until twelve hours after it.
+const SUBMITTED_ASKED_BEFORE_MS = 2 * MINUTES_AN_HOUR * MINUTE_MS;
+const SUBMITTED_ASKED_AFTER_MS = 12 * MINUTES_AN_HOUR * MINUTE_MS;
+
+function submittedNeeds({ board, nowMs, deadlineMs }: HomeInput): HomeNeed[] {
+  if (deadlineMs === null || board.submission) return [];
+  if (nowMs < deadlineMs - SUBMITTED_ASKED_BEFORE_MS || nowMs >= deadlineMs + SUBMITTED_ASKED_AFTER_MS) return [];
+  return [{ kind: "submitted", id: "submitted", sentence: "Is the project submitted?", small: "Press it once the form says it was received.", field: null, keys: [KEY.submitted] }];
+}
+
+function connectNeeds({ board, nowMs, who }: HomeInput): HomeNeed[] {
+  if (who === null) return [];
+  const state = personStates(board, nowMs).find((candidate) => candidate.id === who);
+  if (state?.state !== "none") return [];
+  return [{ kind: "connect", id: "connect", sentence: "Connect your coding agent to the hub.", small: "One paste, about five minutes.", field: null, keys: [KEY.connect] }];
+}
+
+/** The latest block on the item. */
+function blockedAtMs(item: Item): number {
+  const blocks = item.history.filter((event) => event.type === "item.block").map((event) => Date.parse(event.at));
+  return blocks.length > 0 ? Math.max(...blocks) : Date.parse(item.updatedAt);
+}
+
+/** The person the block names; when it names nobody or the team, everybody but the owner. With nobody chosen, everybody. */
+function isTheOneToHelp(item: Item, who: string | null): boolean {
+  if (who === null) return true;
+  const namesNobody = item.needs === null || item.needs === TEAM;
+  return namesNobody ? item.owner !== who : item.needs === who;
+}
+
+function blockedNeeds({ board, who }: HomeInput): HomeNeed[] {
+  return board.items
+    .flatMap((item) => (item.lane !== "done" && item.owner && item.blocker && isTheOneToHelp(item, who) ? [{ item, owner: item.owner, blocker: item.blocker, atMs: blockedAtMs(item) }] : []))
+    .sort((a, b) => a.atMs - b.atMs)
+    .map(({ item, owner, blocker, atMs }) => ({
+      kind: "blocked" as const,
+      id: item.id,
+      sentence: `${nameOf(board, owner)} is blocked on ${item.title}. ${withFullStop(blocker)}`,
+      small: formatTime(atMs),
+      field: null,
+      keys: [KEY.done],
+    }));
+}
+
+function oldestFirst(a: Question, b: Question): number {
+  return Date.parse(a.askedAt) - Date.parse(b.askedAt);
+}
+
+/** The ones asked of this person before the ones asked of the team; with nobody chosen, every open one. */
+function questionsFor(open: Question[], who: string | null): Question[] {
+  if (who === null) return [...open].sort(oldestFirst);
+  const unanswered = open.filter((question) => !question.answers.some((answer) => answer.by === who));
+  return [...unanswered.filter((question) => question.for === who).sort(oldestFirst), ...unanswered.filter((question) => question.for === TEAM).sort(oldestFirst)];
+}
+
+function questionNeeds({ board, who, quietQuestion }: HomeInput): HomeNeed[] {
+  const open = board.questions.filter((question) => question.status === "open" && !quietQuestion?.(question.title));
+  return questionsFor(open, who).map((question) => ({
+    kind: "question" as const,
+    id: question.id,
+    sentence: question.title,
+    small: `Asked by ${nameOf(board, question.askedBy)}, ${formatTime(Date.parse(question.askedAt))}`,
+    field: "Your answer",
+    keys: [KEY.send],
+  }));
+}
+
+function proposedBy(board: Board, decision: Decision): string {
+  return [`Proposed by ${nameOf(board, decision.proposedBy)}.`, decision.why.trim()].filter(Boolean).join(" ");
+}
+
+function decisionNeeds({ board }: HomeInput): HomeNeed[] {
+  return board.decisions
+    .filter((decision) => decision.status === "proposed")
+    .sort((a, b) => Date.parse(a.proposedAt) - Date.parse(b.proposedAt))
+    .map((decision) => ({ kind: "decision" as const, id: decision.id, sentence: decision.title, small: proposedBy(board, decision), field: null, keys: [KEY.accept, KEY.reject] }));
+}
+
+// The page shows the first four, so this order decides what is hidden.
+export function homeNeeds(input: HomeInput): HomeNeed[] {
+  return [...submittedNeeds(input), ...connectNeeds(input), ...blockedNeeds(input), ...questionNeeds(input), ...decisionNeeds(input)];
 }
 
 /** The rows that show at first, and the words of the plain button that opens the rest (null when all show). */
-export function needsShown(_needs: HomeNeed[]): { shown: HomeNeed[]; more: string | null } {
-  return { shown: [], more: null };
+export function needsShown(needs: HomeNeed[]): { shown: HomeNeed[]; more: string | null } {
+  return { shown: needs.slice(0, NEEDS_SHOWN), more: needs.length > NEEDS_SHOWN ? `Show all ${needs.length}` : null };
 }
 
 /** The one row that stands there when nothing needs the person. */
-export function nothingNeeded(_input: HomeInput): { sentence: string; small: string } {
-  return { sentence: "", small: "" };
+export function nothingNeeded(input: HomeInput): { sentence: string; small: string } {
+  const next = (input.agenda ?? []).find((entry) => entry.startMs > input.nowMs);
+  return { sentence: "Nothing needs you.", small: next ? withFullStop(`Next: ${formatTime(next.startMs)} ${next.title}`) : "" };
 }
 
 // ---------- who is on what ----------
@@ -86,13 +332,16 @@ export function nothingNeeded(_input: HomeInput): { sentence: string; small: str
 export type Cable = "pink" | "sky" | "green" | "chalk";
 
 /** Each cable's color. */
-export const CABLES: Partial<Record<Cable, string>> = {};
+export const CABLES: Partial<Record<Cable, string>> = { pink: "#FF5CA6", sky: "#00A3E8", green: "#0FA958", chalk: "#FBF7EC" };
 
 /** The order the cables are handed out in, by a person's place in team.json. */
-export const CABLE_ORDER: readonly Cable[] = [];
+export const CABLE_ORDER: readonly Cable[] = ["pink", "sky", "green", "chalk"];
 
-export function cableAt(_index: number): Cable | null {
-  return null;
+const FIRST_CABLE: Cable = "pink";
+
+export function cableAt(index: number): Cable | null {
+  const count = CABLE_ORDER.length;
+  return CABLE_ORDER[((index % count) + count) % count] ?? null;
 }
 
 export interface HomePerson {
@@ -115,13 +364,71 @@ export interface HomePerson {
   overlaps: string[];
 }
 
-export function homePeople(_input: HomeInput): HomePerson[] {
-  return [];
+const TOOL_NAMES: Record<string, string> = { "claude-code": "Claude Code", cursor: "Cursor", codex: "Codex", gemini: "Gemini", muse: "Muse" };
+
+/** The item the state is about, else an item of theirs in flight, else what they are here for. */
+function taskOf(board: Board, person: Person, itemId: string | null): string | null {
+  const about = itemId === null ? undefined : board.items.find((item) => item.id === itemId);
+  if (about) return about.title;
+  const inFlight = board.items
+    .filter((item) => item.lane === "in_flight" && item.owner === person.id)
+    .reduce<Item | null>((latest, item) => (latest === null || Date.parse(item.updatedAt) > Date.parse(latest.updatedAt) ? item : latest), null);
+  return inFlight?.title ?? (person.focus || null);
+}
+
+/** A file somebody else has open too before the first of the list, and how many more there are. */
+function shownFile(pulse: Pulse, shared: Overlap[]): string | null {
+  const file = pulse.files.find((candidate) => shared.some((overlap) => overlap.repo === pulse.repo && overlap.file === candidate)) ?? pulse.files[0];
+  if (file === undefined) return null;
+  const more = pulse.files.length - 1;
+  return more > 0 ? `${file} and ${more} more` : file;
+}
+
+/** What the person's agent last called itself, in a post or in a pulse. */
+function agentOf(board: Board, id: string, pulse: Pulse | undefined): string | null {
+  const post = board.activity.find((event) => event.by === id && event.via === "agent" && Boolean(event.agent) && event.agent !== SETUP_AGENT);
+  if (!post?.agent) return pulse?.agent ?? null;
+  if (!pulse?.agent) return post.agent;
+  return Date.parse(pulse.at) > Date.parse(post.at) ? pulse.agent : post.agent;
+}
+
+export function homePeople(input: HomeInput): HomePerson[] {
+  const { board, nowMs } = input;
+  const states = new Map(personStates(board, nowMs).map((state) => [state.id, state]));
+  const pulses = latestPulses(board);
+  const overlaps = overlapsOf(board);
+  return board.people.flatMap((person, index) => {
+    const state = states.get(person.id);
+    if (!state) return [];
+    const pulse = pulses.find((candidate) => candidate.by === person.id);
+    const shared = overlaps.filter((overlap) => overlap.people.includes(person.id));
+    const sameFileAs = (overlap: Overlap) =>
+      overlap.people
+        .filter((id) => id !== person.id)
+        .map((id) => nameOf(board, id))
+        .join(" and ");
+    return [
+      {
+        id: person.id,
+        name: firstName(person.name),
+        state: state.state,
+        words: state.words,
+        task: taskOf(board, person, state.itemId),
+        branch: pulse?.branch ?? null,
+        file: pulse ? shownFile(pulse, shared) : null,
+        files: pulse?.files ?? [],
+        tool: toolName(agentOf(board, person.id, pulse)),
+        cable: cableAt(index) ?? FIRST_CABLE,
+        overlaps: shared.map((overlap) => `Same file as ${sameFileAs(overlap)}: ${overlap.file}`),
+      },
+    ];
+  });
 }
 
 /** "1 of 3 connected." while some but not all are connected, else null. */
-export function connectedLine(_people: Pick<HomePerson, "state">[]): string | null {
-  return null;
+export function connectedLine(people: Pick<HomePerson, "state">[]): string | null {
+  const connected = people.filter((person) => person.state !== "none").length;
+  return connected === 0 || connected === people.length ? null : `${connected} of ${people.length} connected.`;
 }
 
 // ---------- latest posts ----------
@@ -148,10 +455,72 @@ export interface HomePost {
 }
 
 /** What stands in the list when there is no post. */
-export const NO_POSTS = "";
+export const NO_POSTS = "No posts yet. The first one appears when someone connects.";
 
-export function homePosts(_input: HomeInput): { posts: HomePost[]; older: boolean } {
-  return { posts: [], older: false };
+const POSTS_SHOWN = 6;
+
+/** The word for what happened. A type that is not here reads as its title, as posted. */
+const POST_WORD: Record<string, string> = {
+  "item.add": "New",
+  "item.claim": "Picked up",
+  "item.update": "Updated",
+  "item.done": "Done",
+  "item.block": "Blocked",
+  "question.ask": "Asked",
+  "question.answer": "Answered",
+  "question.settle": "Settled",
+  "decision.propose": "Proposed",
+  "decision.accept": ACCEPTED,
+  "decision.reject": REJECTED,
+  "gate.add": "New check",
+  "gate.propose": "Ready to check",
+  "gate.pass": "Passed",
+  "gate.fail": "Failed",
+  "kb.update": "Handbook",
+  "script.edit": "Pitch",
+  "session.start": "Started",
+  "session.end": "Stopped",
+};
+
+const SAYS_ITS_TITLE = ["kb.update", "script.edit"];
+
+/** The settled answer, as the fold reads it. */
+function settledAnswer(event: HubEvent): string {
+  const answer = event.data.answer;
+  return typeof answer === "string" ? answer : (event.text ?? event.title);
+}
+
+function postText(board: Board, event: HubEvent): string {
+  const word = POST_WORD[event.type];
+  if (word === undefined) return event.title;
+  if (SAYS_ITS_TITLE.includes(event.type)) return `${word}: ${event.title}`;
+  if (event.type === "question.answer") return `${word}: ${event.text || event.title}`;
+  if (event.type === "question.settle") return `${word}: ${settledAnswer(event)}`;
+  const thing = refTitle(board, event.ref) ?? event.title;
+  const line = `${word}: ${thing}`;
+  const ownSentence = event.text || event.title;
+  return ownSentence === thing || ownSentence === line ? line : `${withFullStop(line)} ${ownSentence}`;
+}
+
+function postOf(board: Board, event: HubEvent): HomePost {
+  const name = nameOf(board, event.by);
+  return {
+    id: event.id,
+    type: event.type,
+    at: formatTime(Date.parse(event.at)),
+    by: event.via === "agent" ? `${name}’s agent` : name,
+    from: FROM[event.via],
+    text: postText(board, event),
+    name,
+    ref: event.ref ?? null,
+    about: refTitle(board, event.ref),
+  };
+}
+
+export function homePosts(input: HomeInput): { posts: HomePost[]; older: boolean } {
+  const { board } = input;
+  const posted = board.activity.filter((event) => event.agent !== SETUP_AGENT);
+  return { posts: posted.slice(0, POSTS_SHOWN).map((event) => postOf(board, event)), older: posted.length > POSTS_SHOWN };
 }
 
 // ---------- schedule and handbook ----------
@@ -166,11 +535,23 @@ export interface HomeScheduleRow {
 }
 
 /** The plain link after the rows. */
-export const WHOLE_SCHEDULE = { label: "", href: "" };
+export const WHOLE_SCHEDULE = { label: "Whole schedule", href: "/calendar" };
+
+const SCHEDULE_ROWS = 4;
+const NO_SCHEDULE = "No schedule yet. Ask your agent to add the event’s schedule to the hub.";
+const NOTHING_LEFT = "Nothing left on the schedule.";
 
 /** The next four entries, and the sentence that stands there instead when there is none. */
-export function homeSchedule(_input: HomeInput): { rows: HomeScheduleRow[]; empty: string | null } {
-  return { rows: [], empty: null };
+export function homeSchedule(input: HomeInput): { rows: HomeScheduleRow[]; empty: string | null } {
+  const { board, nowMs, startMs } = input;
+  const agenda = input.agenda ?? [];
+  const next = upcoming(agenda, nowMs, SCHEDULE_ROWS);
+  if (next.length === 0) return { rows: [], empty: agenda.length === 0 ? NO_SCHEDULE : NOTHING_LEFT };
+  const beforeHacking = startMs !== null && nowMs < startMs;
+  const passedOver = board.submission ? finalDeadline(agenda) : null;
+  const lit = next.find((entry) => entry !== passedOver);
+  const rows = next.map((entry) => ({ id: entry.id, at: beforeHacking ? formatStamp(entry.startMs) : formatTime(entry.startMs), title: entry.title, lit: entry === lit, where: entry.where }));
+  return { rows, empty: null };
 }
 
 export interface HomeHandbookRow {
@@ -180,9 +561,70 @@ export interface HomeHandbookRow {
   lines: string[];
 }
 
+const HANDBOOK_SLUGS = ["rules", "tracks", "judging", "ideas", "submission"];
+const TRACKS_SLUG = "tracks";
+const NOT_FILLED_IN = "Not filled in yet.";
+const LIST_LINES = 3;
+const LIST_LINE_MAX = 90;
+const PARAGRAPH_MAX = 180;
+const STARTS_A_LIST = /^(?:[-*]\s|\d+\.\s)/;
+
+/** Text over the limit loses the last word begun and a mark left at the end, and gets an ellipsis. */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text
+    .slice(0, max + 1)
+    .replace(/\s+\S*$/, "")
+    .replace(/[.,;:]$/, "")}…`;
+}
+
+/** A wiki link reads as its page, the marks and the list marker go, white space becomes one space. */
+function plain(text: string): string {
+  return text
+    .replace(/\[\[(?:kb\/)?([^\]]+)\]\]/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/^\s*(?:[-*]|\d+\.)\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The block after the paragraph under the title: three lines of a list, or one of a paragraph. */
+function firstLines(body: string): string[] {
+  const underTitle = body.replace(/^\s*#[ \t]+[^\n]*\n?/, "");
+  const blocks = underTitle
+    .split(/\n\s*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  const first = blocks[0];
+  if (blocks.length > 1 && first !== undefined && !/^(#|[-*]\s|\d+\.\s)/.test(first)) blocks.shift();
+  const block = blocks.find((candidate) => !candidate.startsWith("#"));
+  if (block === undefined) return [NOT_FILLED_IN];
+  if (STARTS_A_LIST.test(block)) {
+    return block
+      .split(/\r?\n/)
+      .slice(0, LIST_LINES)
+      .map((line) => cut(plain(line), LIST_LINE_MAX));
+  }
+  return [cut(plain(block), PARAGRAPH_MAX)];
+}
+
+/** The second-level headings of the tracks page. */
+function trackNames(body: string): string[] {
+  return [...body.matchAll(/^##[ \t]+(.+)$/gm)].map((match) => plain(match[1] ?? "")).filter(Boolean);
+}
+
+function handbookLines(page: KbPage): string[] {
+  if (page.updated === null) return [NOT_FILLED_IN];
+  const tracks = page.slug === TRACKS_SLUG ? trackNames(page.body) : [];
+  return tracks.length > 0 ? [tracks.map(withFullStop).join(" ")] : firstLines(page.body);
+}
+
 /** The five handbook pages the hub has, in their fixed order. */
-export function homeHandbook(_pages: KbPage[]): HomeHandbookRow[] {
-  return [];
+export function homeHandbook(pages: KbPage[]): HomeHandbookRow[] {
+  return HANDBOOK_SLUGS.flatMap((slug) => {
+    const page = pages.find((candidate) => candidate.slug === slug);
+    return page ? [{ slug, label: page.title, lines: handbookLines(page) }] : [];
+  });
 }
 
 // ---------- what a key posts, and what stays on the page after it ----------
@@ -194,61 +636,87 @@ export interface HomeAct {
   data?: Record<string, unknown>;
 }
 
+// The key says "Mark as done", but the post must not say the item is done: that would read as if the work were finished.
+const UNBLOCKED = "Unblocked. What it was waiting for is done.";
+
 /** What pressing a key of a "Needs you" row posts, and the line that stays under the heading afterwards. Null for a key that posts nothing. */
-export function pressed(_input: HomeInput, _need: HomeNeed, _key: string, _typed?: string): { post: HomeAct; said: string } | null {
+export function pressed(input: HomeInput, need: HomeNeed, key: string, typed?: string): { post: HomeAct; said: string } | null {
+  if (!need.keys.includes(key)) return null;
+  const { board, nowMs } = input;
+  if (need.kind === "blocked" && key === KEY.done) {
+    const owner = board.items.find((item) => item.id === need.id)?.owner;
+    if (!owner) return null;
+    return { post: { type: "item.update", ref: need.id, title: UNBLOCKED, data: { lane: "in_flight" } }, said: `Marked as done. ${nameOf(board, owner)}’s agent reads it before its next step.` };
+  }
+  if (need.kind === "question" && key === KEY.send) {
+    const answer = (typed ?? "").trim();
+    return answer ? { post: { type: "question.answer", ref: need.id, title: answer }, said: "Sent to the team." } : null;
+  }
+  if (need.kind === "decision" && (key === KEY.accept || key === KEY.reject)) {
+    const title = board.decisions.find((decision) => decision.id === need.id)?.title ?? need.sentence;
+    const said = `${key === KEY.accept ? ACCEPTED : REJECTED}: ${title}`;
+    return { post: { type: key === KEY.accept ? "decision.accept" : "decision.reject", ref: need.id, title: said }, said };
+  }
+  if (need.kind === "submitted" && key === KEY.submitted) {
+    return { post: { type: "submission.mark", title: "Marked the project as submitted." }, said: `Marked as submitted at ${formatTime(nowMs)}.` };
+  }
   return null;
 }
 
 /** What "Take it back" posts. */
 export function takeBackPost(): HomeAct {
-  return { type: "", title: "" };
+  return { type: "submission.clear", title: "Took back the submitted mark." };
 }
 
 /** A note for one teammate's agent, from the row of that teammate. */
-export function agentNotePost(_name: string, _text: string): HomeAct {
-  return { type: "", title: "" };
+export function agentNotePost(name: string, text: string): HomeAct {
+  return { type: "note", title: `For ${name}’s agent: ${text}` };
 }
 
 /** A reply to a post. */
-export function replyPost(_post: Pick<HomePost, "name" | "ref">, _text: string): HomeAct {
-  return { type: "", title: "" };
+export function replyPost(post: Pick<HomePost, "name" | "ref">, text: string): HomeAct {
+  return post.ref ? { type: "comment", ref: post.ref, title: text } : { type: "note", title: `To ${post.name}: ${text}` };
 }
 
 // ---------- sentences for when something is wrong ----------
 
 /** Above the list of needs on a board that has no way to save. */
-export const CANNOT_SAVE = "";
+export const CANNOT_SAVE = "This board can’t save right now. Your agent can.";
 /** The row's sentence when the hub could not be read. */
-export const CANNOT_READ = "";
+export const CANNOT_READ = "The hub can’t be read right now.";
 /** The row's sentence when hub.config.json could not be used. */
-export const CONFIG_MISTAKE = "";
+export const CONFIG_MISTAKE = "hub.config.json has a mistake in it.";
 
 // ---------- small facts the page needs ----------
 
 /** The second line of the header: who the page is built for. */
-export function headerLine(_input: HomeInput): string {
-  return "";
+export function headerLine(input: HomeInput): string {
+  const person = input.who === null ? undefined : input.board.people.find((candidate) => candidate.id === input.who);
+  return person ? `As ${firstName(person.name)}` : "Who are you?";
 }
 
 /** The tool an agent runs in, as people write it; anything not on the short list as posted. */
-export function toolName(_agent: string | null | undefined): string | null {
-  return null;
+export function toolName(agent: string | null | undefined): string | null {
+  if (!agent) return null;
+  return TOOL_NAMES[agent] ?? agent;
 }
 
 /** The board's clock: the real time, or HUB_NOW when the board runs on a local folder and never on a deployment. */
-export function nowFrom(_env: Record<string, string | undefined>, realNowMs: number): number {
-  return realNowMs;
+export function nowFrom(env: Record<string, string | undefined>, realNowMs: number): number {
+  const onLocalFolder = Boolean(env.HUB_LOCAL_DIR) || env.NODE_ENV === "development";
+  const wanted = Date.parse(env.HUB_NOW ?? "");
+  return onLocalFolder && !Number.isNaN(wanted) ? wanted : realNowMs;
 }
 
 /** The cookie that holds who is on this device, so the server can build the page for them. */
-export const WHO_COOKIE = "";
+export const WHO_COOKIE = "hub-who";
 
 /** The teammate a saved choice names, if they are on the team. */
-export function whoFrom(_saved: string | undefined, _teamIds: string[]): string | null {
-  return null;
+export function whoFrom(saved: string | undefined, teamIds: string[]): string | null {
+  return saved && teamIds.includes(saved) ? saved : null;
 }
 
 /** True on the home page, which brings its own header and tabs. */
-export function isHomePath(_pathname: string): boolean {
-  return false;
+export function isHomePath(pathname: string): boolean {
+  return pathname === "/";
 }
