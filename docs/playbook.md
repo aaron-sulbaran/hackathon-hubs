@@ -26,7 +26,7 @@ node hackathon-hubs/packages/create-hackathon-hub/index.mjs my-hub
 
 Once the package is published, `pnpm create hackathon-hub my-hub` (or `npm create hackathon-hub@latest my-hub`) will do the same thing. Until then those commands fail.
 
-The scaffolder copies the hub into `my-hub`, starts a git repo there, and runs setup. To copy only and run setup later, add `--no-setup`, then `cd my-hub && ./hub setup`. On Windows, `./hub` does not run; use `node scripts/hub.mjs setup` and the same for every other command.
+The scaffolder copies the hub into `my-hub`, starts a git repo there, and runs setup. To copy only and run setup later, add `--no-setup`, then `cd my-hub && ./hub setup`. On Windows, `./hub` does not run; use `node scripts/hub.mjs setup` and the same for every other command. Or paste [docs/owner-prompt.md](owner-prompt.md) into your coding agent and it does this for you.
 
 ### 2. Let setup do the owner's checklist
 
