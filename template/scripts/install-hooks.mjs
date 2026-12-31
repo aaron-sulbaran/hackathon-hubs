@@ -14,7 +14,7 @@
 //
 // Re-running is safe: it replaces its own entries and keeps every other setting and hook.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,12 @@ import { spawnSync } from 'node:child_process';
 
 const HUB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_SCRIPTS = ['session-start.mjs', 'prompt-sync.mjs', 'stop-check.mjs'];
+// A command as this installer writes it: node, then one path to one of the hub's hook scripts, in quotes or not, and nothing else.
+// Anything that only mentions such a path (another program, a second command, a flag, a folder or file with a longer name) is a person's own.
+const OUR_COMMANDS = HOOK_SCRIPTS.map((script) => {
+  const ours = `scripts/hooks/${script.replace('.', '\\.')}`;
+  return new RegExp(`^node\\s+(?:"(?:[^"]*/)?${ours}"|(?:\\S*/)?${ours})\\s*$`);
+});
 export const GIT_HOOK_MARKER = '# hub-managed hook (hackathon hub)';
 const GIT_HOOKS = ['post-commit', 'post-checkout', 'pre-push'];
 
@@ -116,27 +122,51 @@ export function installHooks(argv) {
     }
   }
 
+  /** @param {any} hook */
+  const isOurHook = (hook) => {
+    if (!hook || typeof hook !== 'object') return false;
+    // A path written on Windows has backslashes.
+    const command = String(hook.command ?? '').replaceAll('\\', '/');
+    return OUR_COMMANDS.some((ours) => ours.test(command));
+  };
   /** @param {any[]} groups */
   const withoutOurs = (groups) =>
-    (Array.isArray(groups) ? groups : []).filter(
-      (group) => !(group.hooks ?? []).some((hook) => HOOK_SCRIPTS.some((script) => String(hook.command ?? '').includes(`scripts/hooks/${script}`))),
-    );
+    (Array.isArray(groups) ? groups : []).flatMap((group) => {
+      // An entry this script does not understand is the person's: it stays as it is.
+      if (!group || typeof group !== 'object' || !Array.isArray(group.hooks)) return [group];
+      const theirHooks = group.hooks.filter((hook) => !isOurHook(hook));
+      if (theirHooks.length === group.hooks.length) return [group];
+      return theirHooks.length ? [{ ...group, hooks: theirHooks }] : [];
+    });
 
   const hooks = settings.hooks ?? {};
-  for (const eventName of ['SessionStart', 'UserPromptSubmit', 'Stop']) hooks[eventName] = withoutOurs(hooks[eventName]);
+  const hubEvents = ['SessionStart', 'UserPromptSubmit', 'Stop'];
+  for (const eventName of hubEvents) hooks[eventName] = withoutOurs(hooks[eventName]);
   if (!uninstall) {
     hooks.SessionStart.push({ matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: commandFor('session-start.mjs'), timeout: 45 }] });
     hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: commandFor('prompt-sync.mjs'), timeout: 25 }] });
     hooks.Stop.push({ hooks: [{ type: 'command', command: commandFor('stop-check.mjs'), timeout: 20 }] });
   }
-  for (const eventName of Object.keys(hooks)) if (Array.isArray(hooks[eventName]) && hooks[eventName].length === 0) delete hooks[eventName];
+  for (const eventName of hubEvents) if (hooks[eventName].length === 0) delete hooks[eventName];
   settings.hooks = hooks;
   if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
 
-  mkdirSync(dirname(settingsPath), { recursive: true });
   const temp = `${settingsPath}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n');
-  renameSync(temp, settingsPath);
+  try {
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    const existingMode = existsSync(settingsPath) ? statSync(settingsPath).mode & 0o777 : null;
+    writeFileSync(temp, JSON.stringify(settings, null, 2) + '\n', { mode: existingMode ?? 0o666 });
+    // The mode given at creation is narrowed by the umask, so set the existing one exactly.
+    if (existingMode !== null) chmodSync(temp, existingMode);
+    renameSync(temp, settingsPath);
+  } catch (writeError) {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // The sentence below is what the person needs; a temp file that cannot be removed either changes nothing in it.
+    }
+    return { data: null, error: `Could not write ${settingsPath} (${writeError instanceof Error ? writeError.message : writeError}). Nothing was changed.` };
+  }
 
   if (!isHub) {
     const gitDir = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: target, encoding: 'utf8' });
