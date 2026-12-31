@@ -181,6 +181,29 @@ test('in a template checkout inside another repo, the hooks run no git at all an
   }
   assert.deepEqual(originBranches(remote), ['main']);
   assert.equal(existsSync(join(hubDir, '.hub-state.json')), false, 'no state written either');
+
+  // The tool itself, run by hand in such a folder, leaves the enclosing repo alone as well: origin has a
+  // commit this checkout lacks, and this checkout has one origin lacks, so a pull or a push would show.
+  const elsewhere = join(root, 'outer-elsewhere');
+  ok(['clone', '-q', remote, elsewhere], root);
+  writeFileSync(join(elsewhere, 'theirs.txt'), 'pushed by somebody else\n');
+  ok(['add', 'theirs.txt'], elsewhere);
+  ok(['commit', '-q', '-m', 'theirs'], elsewhere, WIP_IDENT);
+  ok(['push', '-q', 'origin', 'HEAD:main'], elsewhere);
+  ok(['checkout', '-q', 'main'], clone);
+  writeFileSync(join(clone, 'mine.txt'), 'not pushed yet\n');
+  ok(['add', 'mine.txt'], clone);
+  ok(['commit', '-q', '-m', 'mine'], clone, WIP_IDENT);
+  const originBefore = ok(['rev-parse', 'main'], remote);
+  const headBefore = ok(['rev-parse', 'HEAD'], clone);
+  const cli = join(hubDir, 'scripts', 'hub.mjs');
+  const synced = spawnSync(process.execPath, [cli, 'sync'], { cwd: hubDir, encoding: 'utf8', env });
+  assert.match(`${synced.stdout}${synced.stderr}`, /is not the top of its own git repo/);
+  const noted = spawnSync(process.execPath, [cli, 'note', 'typed in a template checkout'], { cwd: hubDir, encoding: 'utf8', env });
+  assert.match(`${noted.stdout}${noted.stderr}`, /is not the top of its own git repo/);
+  assert.equal(ok(['rev-parse', 'main'], remote), originBefore, 'the tool pushed the enclosing repo');
+  assert.equal(ok(['rev-parse', 'HEAD'], clone), headBefore, 'the tool pulled into the enclosing repo');
+  assert.equal(existsSync(join(clone, 'theirs.txt')), false, 'the tool pulled into the enclosing repo');
 });
 
 test('in a real hub the hooks sync and push the hub\'s own waiting commit, never a local branch', () => {

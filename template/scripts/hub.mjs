@@ -510,9 +510,12 @@ export function pushWithRetry(options = {}) {
   return { pushed: false, error: lastError || 'push failed', note: null };
 }
 
+const NOT_OWN_REPO = `${HUB_ROOT} is not the top of its own git repo, so the hub will not pull, commit or push from it. A team hub is its own repo: create one with the scaffolder, or run git init here.`;
+
 /** Bring the hub up to date before writing, quietly. Offline is fine. */
 function freshen() {
-  if (!hasRemote()) return;
+  // A hub folder inside another repo must never fetch or pull there either: that is somebody else's checkout.
+  if (!hasRemote() || !isOwnRepo()) return;
   withRepoLock(freshenUnlocked);
 }
 
@@ -527,7 +530,7 @@ function freshenUnlocked() {
 /** @param {string} by */
 function commitPaths(paths, message, by) {
   // A hub folder inside another repo (the template in its source repo, say) must never commit there.
-  if (!isOwnRepo()) return { ok: false, error: `${HUB_ROOT} is not the top of its own git repo, so the hub will not commit or push from it. A team hub is its own repo: create one with the scaffolder, or run git init here.` };
+  if (!isOwnRepo()) return { ok: false, error: NOT_OWN_REPO };
   const added = git(['add', '--', ...paths]);
   if (!added.ok) return { ok: false, error: added.err };
   const identityArgs = [];
@@ -1016,6 +1019,10 @@ export function syncReport(options = {}) {
  * @param {string} branch @param {string[]} warnings @param {string[]} lines @param {string[]} failures
  */
 function syncWithOrigin(branch, warnings, lines, failures) {
+  if (!isOwnRepo()) {
+    failures.push(NOT_OWN_REPO);
+    return;
+  }
   if (!hasRemote()) {
     warnings.push('No remote "origin" yet; the hub is local only. Nothing is shared until origin is added.');
     return;
